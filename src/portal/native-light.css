@@ -1,0 +1,28 @@
+/* Share the original palette across the portal and its shadow controls. */
+body:has([data-vacnet-theme="native"][data-vacnet-light], [data-vacnet-portal-theme="native"][data-vacnet-portal-light]) {
+  --vacnet-live-page: #edf2f5;
+  --vacnet-live-surface: #fff;
+  --vacnet-live-border: #c7d2da;
+  --vacnet-live-text: #192731;
+  --vacnet-live-muted: #506371;
+  --vacnet-live-disabled: #657580;
+  --vacnet-live-accent: #096482;
+  --vacnet-live-on-accent: #fff;
+  --vacnet-live-btn-bg: #afe174;
+  --vacnet-live-btn-text: #17220d;
+  --vacnet-live-primary-hover: #bfea8e;
+  --vacnet-live-hover: #e0e9ef;
+  --vacnet-live-new: #32631b;
+  --vacnet-live-input-bg: #fff;
+  --vacnet-live-input-border: var(--vacnet-live-border);
+  --vacnet-live-choice-bg: #f3f6f8;
+  --vacnet-live-checked-bg: #d9eff8;
+  --vacnet-live-checked-border: #488ca5;
+  --vacnet-glass-inset: var(--vacnet-live-choice-bg);
+  --vacnet-glass-edge: var(--vacnet-live-border);
+  --vacnet-glass-shadow: rgb(25 39 49 / .09);
+  --vacnet-control-bg: var(--vacnet-live-surface);
+  background: var(--vacnet-live-page);
+  color: var(--vacnet-live-text);
+  color-scheme: light;
+}

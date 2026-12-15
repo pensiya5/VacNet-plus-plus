@@ -1,0 +1,4 @@
+{
+  "extensionName": { "message": "VacNet++ (неофициальное)" },
+  "extensionDescription": { "message": "Управление плеером, пресеты вердиктов, статистика и локальный журнал клипов для проверки VACNet." }
+}

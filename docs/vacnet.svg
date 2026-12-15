@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="210" viewBox="0 0 1200 210" role="img" aria-labelledby="title">
+  <title id="title">VacNet++</title>
+  <defs>
+    <radialGradient id="background" cx="80%" cy="80%" r="72%">
+      <stop stop-color="#1b414f"/>
+      <stop offset=".52" stop-color="#12222e"/>
+      <stop offset="1" stop-color="#101419"/>
+    </radialGradient>
+    <linearGradient id="glass" x2=".95" y2="1">
+      <stop stop-color="#6ce2fb" stop-opacity=".42"/>
+      <stop offset=".56" stop-color="#26475f" stop-opacity=".85"/>
+      <stop offset="1" stop-color="#12212f"/>
+    </linearGradient>
+    <linearGradient id="track" gradientUnits="userSpaceOnUse" x1="60" x2="950">
+      <stop stop-color="#395677"/>
+      <stop offset="1" stop-color="#82ecff"/>
+    </linearGradient>
+    <pattern id="grid" width="28" height="28" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1.25" fill="#9cdaf6" opacity=".22"/>
+    </pattern>
+    <pattern id="ticks" width="60" height="16" patternUnits="userSpaceOnUse">
+      <path d="M1 0v12 M13 0v6 M25 0v6 M37 0v6 M49 0v6" stroke="#92b9d1" stroke-width="2"/>
+    </pattern>
+    <rect id="frame" width="176" height="104" rx="12" fill="url(#glass)" stroke="#82e6ff" stroke-width="2"/>
+  </defs>
+  <rect width="1200" height="210" rx="18" fill="url(#background)"/>
+  <path fill="url(#grid)" d="M534 16h638v142H534z"/>
+  <text x="54" y="130" textLength="350" lengthAdjust="spacingAndGlyphs" font-family="Arial, Helvetica, sans-serif" font-size="112" font-weight="700" letter-spacing="-4" fill="#f3f8fc" stroke="#f3f8fc" stroke-width="2">VacNet</text>
+  <path d="M418 91h54m-27-27v54m38-27h54m-27-27v54" stroke="#81e6ff" stroke-width="14"/>
+  <g transform="translate(685 36) skewX(-14)">
+    <use href="#frame" opacity=".18"/>
+    <use href="#frame" x="64" opacity=".4"/>
+    <use href="#frame" x="128" opacity=".65"/>
+    <use href="#frame" x="192"/>
+  </g>
+  <path d="M938 66q0-5 5-2l37 21q5 3 0 6l-37 21q-5 3-5-2z" fill="#defaff"/>
+  <path d="M60 167h1080" stroke="#485e72" stroke-width="4" stroke-linecap="round"/>
+  <path d="M60 167h890" stroke="url(#track)" stroke-width="4" stroke-linecap="round"/>
+  <rect x="60" y="177" width="1082" height="16" fill="url(#ticks)" opacity=".55"/>
+  <circle cx="950" cy="167" r="8" fill="#e1fbff" stroke="#1b414f" stroke-width="3"/>
+</svg>

@@ -1,0 +1,47 @@
+/* Share the Linear palette between review, Welcome and Invite. */
+body:has([data-vacnet-review][data-vacnet-theme="linear"], [data-vacnet-portal-page][data-vacnet-portal-theme="linear"]) {
+  --vacnet-live-page: #0e0e10;
+  --vacnet-live-surface: #171719;
+  --vacnet-live-border: #303033;
+  --vacnet-live-text: #f2f2f3;
+  --vacnet-live-muted: #a4a4ab;
+  --vacnet-live-disabled: #898990;
+  --vacnet-live-accent: #e6e6e8;
+  --vacnet-live-on-accent: #141416;
+  --vacnet-live-btn-bg: var(--vacnet-live-accent);
+  --vacnet-live-btn-text: var(--vacnet-live-on-accent);
+  --vacnet-live-primary-hover: #ffffff;
+  --vacnet-live-hover: #29292d;
+  --vacnet-live-input-bg: #202023;
+  --vacnet-live-input-border: var(--vacnet-live-border);
+  --vacnet-live-choice-bg: var(--vacnet-live-input-bg);
+  --vacnet-live-checked-border: #a4a4ab;
+  --vacnet-live-checked-bg: #303034;
+  --vacnet-glass-chrome: var(--vacnet-live-surface);
+  --vacnet-glass-inset: var(--vacnet-live-input-bg);
+  --vacnet-glass-edge: var(--vacnet-live-border);
+  --vacnet-panel-radius: 10px;
+  --vacnet-control-radius: 6px;
+}
+
+body:has([data-vacnet-theme="linear"][data-vacnet-light], [data-vacnet-portal-theme="linear"][data-vacnet-portal-light]) {
+  --vacnet-live-page: #f7f7f8;
+  --vacnet-live-surface: #ffffff;
+  --vacnet-live-border: #dedee1;
+  --vacnet-live-text: #171719;
+  --vacnet-live-muted: #626269;
+  --vacnet-live-disabled: #696970;
+  --vacnet-live-accent: #000000;
+  --vacnet-live-on-accent: #ffffff;
+  --vacnet-live-primary-hover: #29292d;
+  --vacnet-live-hover: #eaeaec;
+  --vacnet-live-input-bg: #f3f3f5;
+  --vacnet-live-checked-border: #626269;
+  --vacnet-live-checked-bg: #e6e6e8;
+}
+
+[data-vacnet-theme="linear"] .submitbuttons .submitverdictbutton:enabled:hover,
+[data-vacnet-portal-theme="linear"] .CopyToClipboardButton:enabled:hover {
+  background: var(--vacnet-live-primary-hover);
+  filter: none;
+}

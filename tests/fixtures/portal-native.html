@@ -1,0 +1,183 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Review fixture</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; color: #e5e9ef; background: #11141a; font: 14px/1.45 system-ui, sans-serif; color-scheme: dark; }
+  .PageHeader, .PageHeader .right, .footer-buttons { display: flex; align-items: center; gap: 16px; }
+  .PageHeader { justify-content: space-between; padding: 10px 20px; border-bottom: 1px solid #303742; }
+  .PageHeader p { margin: 0; }
+  a { color: #a1c2ff; }
+  .page-container { padding: 10px 16px 24px; }
+  .review-layout { display: flex; gap: 16px; }
+  .video-column { flex: 3; }
+  .verdict-column { flex: 1; padding: 14px; background: #191e26; border: 1px solid #303742; border-radius: 10px; }
+  .videocontainer { background: #080a0d; border-radius: 9px; }
+  .video-js { position: relative; overflow: hidden; border-radius: 9px; }
+  .video-js video { display: block; width: 100%; height: 100%; object-fit: contain; }
+  .vjs-control-bar { position: absolute; bottom: 0; inset-inline: 0; padding: 4px; background: #222; }
+  .panel-header { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  .panel-header h1 { margin: 0; font-size: 17px; }
+  .panel-clipcount, .task-guidelines, footer p { color: #aeb9c9; font-size: 12px; }
+  .task-guidelines { padding-inline-start: 16px; }
+  .verdictbuttons { display: grid; gap: 7px; }
+  .verdictbuttons label { padding: 6px; border: 1px solid #394452; border-radius: 6px; }
+  .verdictbuttons label:has(input:checked) { border-color: #a1c2ff; }
+  .submitbuttons { margin-block: 10px 7px; }
+  .submitbuttons button { width: 100%; }
+  .footer-container { text-align: center; border-top: 1px solid #303742; padding: 11px 12px; }
+  .footer-buttons { justify-content: center; }
+</style></head>
+<body>
+<header class="PageHeader"><strong>Counter-Strike</strong><div class="right"><a class="invitebutton" href="#invite">Пригласить участников</a><p>Fixture Reviewer <a href="/oauth/logout">Logout</a></p></div></header>
+<div class="page-container"><div class="review-layout" style="--video-ratio: 1.7777777778">
+  <div class="video-column"><div class="videocontainer">
+    <div id="video" class="video-js">
+      <video id="video_html5_api" controls preload="metadata" src="/vacnet/test-clip.webm"></video>
+      <div class="vjs-start-message" hidden><div class="card">
+        <h2>Нажмите на кнопку воспроизведения, чтобы начать просмотр</h2>
+        <ul><li>В этом ролике показаны ключевые моменты матча от лица игрока. Использует ли он читы — неизвестно.</li>
+          <li>Каждый вердикт одинаково полезен для обучения будущих моделей VACNet.</li></ul>
+        <button type="button">Play</button>
+      </div></div>
+      <div class="vjs-control-bar">
+        <button type="button">Old playback controls</button>
+        <span class="vjs-cheating-marker" hidden></span>
+      </div>
+    </div>
+  </div></div>
+  <div class="verdict-column">
+    <header class="panel-header"><div class="panel-logo" role="img" aria-label="VACNet">VACNet</div><p class="panel-clipcount"><b>12</b> — роликов промаркировано</p></header>
+    <section class="task-instructions"><h2 class="task-title">Пожалуйста, смотрите матч с начала.</h2>
+      <ul class="task-guidelines"><li>Ваш вердикт не повлияет на игрока.</li></ul>
+    </section>
+    <div class="verdicts-container"><div class="verdict-block"><p class="verdict-desc">Is the Subject cheating <strong>beyond a reasonable doubt</strong>? Answer <strong>as soon as you're sure</strong>.</p><div class="verdictbuttons">
+      <label><input disabled type="radio" name="cheating" value="positive"><span class="highlight-text">Читы</span> используются</label>
+      <label><input disabled type="radio" name="cheating" value="skip">Неясно</label>
+      <label><input disabled type="radio" name="cheating" value="negative">Читы не замечены</label>
+    </div><p class="verdict-lock-hint">Чтобы выбрать вердикт «Неясно» или «Читы не замечены», досмотрите ролик до конца.</p></div></div>
+    <div class="submitbuttons" id="submitbuttons">
+      <button type="button" id="backbutton" class="backbutton" hidden disabled>Отмена</button>
+      <button type="button" id="submitVerdictButton" class="submitverdictbutton" hidden disabled>Подтвердить</button>
+    </div>
+    <form id="submitverdictform"><input name="verdict_task" type="hidden" value="synthetic-task-marker">
+      <input name="verdict_tick" type="hidden" id="form_verdict_tick">
+      <input name="verdict_labels[]" type="hidden"></form>
+  </div>
+</div></div>
+<div id="detailsModalContent" hidden><table class="detailstable">
+  <tr><td>Video</td><td>New</td></tr>
+  <tr><td>Clip</td><td>New</td></tr>
+  <tr><td>Clip date</td><td>19.11.2026 20:00</td></tr>
+  <tr><td>Task ID</td><td><a href="https://www.counter-strike.net/vacnet/view?s=0123456789abcdef0123456789abcdef0123456789abcdef">12345</a></td></tr>
+  <tr><td>Segment</td><td>0.000 – 8.000</td></tr>
+</table></div>
+<footer class="footer-container"><div class="footer-buttons">
+  <a href="#feedback">Отправить отзыв</a>
+  <a href="#" onclick="ReportBadClip(); return false;">Сообщить о проблеме с роликом</a>
+</div><p>Synthetic review fixture</p></footer>
+<script>
+  if (new URLSearchParams(location.search).get('format') === 'legacy') {
+    const fields = document.querySelector('.verdicts-container');
+    fields.replaceChildren(...['aim', 'wall', 'bhop', 'bot'].map((group, index) => {
+      const block = document.createElement('div');
+      block.className = 'verdict-block';
+      block.innerHTML = '<p class="verdict-desc">' + ['Автонаведение', 'Просмотр сквозь стены', 'Автораспрыжка', 'Бот'][index] + '</p><div class="verdictbuttons">' +
+        ['positive', 'skip', 'negative'].map((value, item) => '<div class="verdictbutton"><input disabled type="radio" id="' + group + '-' + value +
+          '" name="' + group + '" value="' + value + '"><label for="' + group + '-' + value + '">' + ['Да', 'Неясно', 'Нет'][item] + '</label></div>').join('') + '</div>';
+      return block;
+    }));
+  }
+  document.addEventListener('fixture:watched', () => {
+    for (const input of document.querySelectorAll('.verdictbuttons input')) input.disabled = false;
+    const hint = document.querySelector('.verdict-lock-hint');
+    if (hint) hint.hidden = true;
+  });
+  document.querySelector('.vjs-start-message button').addEventListener('click', () => {
+    document.querySelector('.vjs-start-message').hidden = true;
+    document.querySelector('#video').classList.add('vjs-has-started');
+    document.querySelector('video').play();
+  });
+  document.querySelector('video').addEventListener('playing', () => {
+    const cheating = document.querySelector('input[name=cheating][value=positive]');
+    if (cheating) cheating.disabled = false;
+  }, { once: true });
+  document.querySelector('.vjs-control-bar button').addEventListener('click', () => {
+    document.body.dataset.nativeControlsClicked = 'true';
+  });
+  const verdictButtons = document.querySelector('.verdicts-container');
+  const tick = document.querySelector('#form_verdict_tick');
+  const actions = Array.from(document.querySelectorAll('#submitbuttons button'));
+  function refreshActions() {
+    const ready = Array.from(verdictButtons.querySelectorAll('.verdictbuttons')).every((group) =>
+      group.querySelector('input:checked'));
+    tick.value = verdictButtons.querySelector('input[name=cheating][value=positive]:checked') ? '1842.30' : '';
+    for (const action of actions) action.hidden = action.disabled = !ready;
+  }
+  verdictButtons.addEventListener('change', refreshActions);
+  document.querySelector('#backbutton').addEventListener('click', () => {
+    for (const input of verdictButtons.querySelectorAll('input:checked')) input.checked = false;
+    refreshActions();
+  });
+  const form = document.querySelector('form');
+  // Model the portal's direct submit call without navigation or any network request.
+  form.submit = () => {
+    const data = new FormData(form);
+    if (data.get('verdict_labels[]') === 'tag_badclip') document.body.dataset.reported = 'true';
+    else document.body.dataset.submitted = document.querySelector('input[name=cheating]:checked')?.value ?? '';
+  };
+  document.querySelector('#submitVerdictButton').addEventListener('click', () => {
+    if (document.body.dataset.cancelNativeSubmit !== 'true') form.submit();
+  });
+  function ReportBadClip() {
+    form.elements.namedItem('verdict_labels[]').value = 'tag_badclip';
+    form.submit();
+  }
+  document.addEventListener('keydown', (event) => {
+    if (!event.target.closest('input, select, textarea, [contenteditable]') && ['j', 'k', 'l', 'm', ' '].includes(event.key)) {
+      document.body.dataset.portalShortcut = event.key;
+      event.preventDefault();
+    }
+  });
+  if (location.pathname === '/vacnet/view') {
+    // The shared page retains the hidden task and tick fields, without an answer UI or task link.
+    verdictButtons.remove();
+    document.querySelector('#submitbuttons').remove();
+    form.elements.namedItem('verdict_labels[]').remove();
+    document.querySelector('.vjs-start-message').hidden = false;
+    document.querySelector('.detailstable tbody').innerHTML =
+      '<tr><td>Task ID</td><td>12345</td></tr><tr><td>App</td><td>730</td></tr><tr><td>Match ID</td><td>9876</td></tr>';
+  }
+</script>
+<script>
+  if (new URLSearchParams(location.search).has('loop')) {
+    const video = document.querySelector('video');
+    const startTime = 3;
+    const endTime = startTime + 2;
+    const player = {
+      currentTime(time) {
+        if (time !== undefined) video.currentTime = time;
+        return video.currentTime;
+      },
+      pause() { video.pause(); },
+      play() { return video.play(); },
+    };
+    video.addEventListener('loadeddata', () => {
+      setTimeout(function () {
+        player.currentTime(startTime);
+      }, 500);
+    });
+    // The portal polls Video.js independently of seeking and timeupdate events.
+    setInterval(function () {
+      const curTime = player.currentTime();
+      if (curTime >= endTime) {
+        player.pause();
+        player.currentTime(startTime);
+        setTimeout(() => player.play(), 500);
+      } else if (curTime < startTime - 1 / 60) {
+        player.currentTime(startTime);
+      }
+    }, 100);
+    setInterval(() => document.dispatchEvent(new Event('fixture:tick')), 100);
+  }
+</script>
+</body></html>
