@@ -182,3 +182,27 @@ it('reactively displays eventTime from 4-choice trigger markers and WebM metadat
     container.remove();
   }
 });
+
+it('falls back to Video.js script startTime/endTime for clip range when Segment is absent, keeping published Segment primary', async () => {
+  const { container, review } = createReviewDom(true);
+  const script = document.createElement('script');
+  script.textContent = 'const startTime = 14.5; const endTime = startTime + 12; if (typeof videojs === "function") videojs("video");';
+  document.body.append(script);
+  try {
+    // Published Segment remains primary when present.
+    expect(readHistoryMetadata(document).range).toEqual({ start: 1.5, end: 9.5 });
+    render(<LiveReviewChrome review={review} locale="ru" format="modern" />);
+    const rangeCell = container.querySelector<HTMLElement>('.vacnet-clip-details [data-field="clipRange"]')!;
+    expect(rangeCell.textContent).toBe('1.500 → 9.500');
+
+    for (const row of Array.from(container.querySelectorAll<HTMLTableRowElement>('#detailsModalContent tr'))) {
+      if (row.cells[0]?.textContent?.trim().toLowerCase() === 'segment') row.remove();
+    }
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(readHistoryMetadata(document).range).toEqual({ start: 14.5, end: 26.5 });
+    expect(rangeCell.textContent).toBe('14.500 → 26.500');
+  } finally {
+    script.remove();
+    container.remove();
+  }
+});

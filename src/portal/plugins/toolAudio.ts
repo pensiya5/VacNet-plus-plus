@@ -5,45 +5,66 @@ export type SoundSlot = 'play' | 'pause' | 'submit';
 
 const SLOT_FREQ: Record<SoundSlot, number> = { play: 540, pause: 380, submit: 780 };
 
-export function soundPack(number: NumericSetting, video: HTMLVideoElement, signal: AbortSignal) {
-  const assets: Record<SoundSlot, string> = { play: '', pause: '', submit: '' };
+export function soundPack(
+  number: NumericSetting, video: HTMLVideoElement, signal: AbortSignal,
+  enabled: (slot: SoundSlot) => boolean = () => true,
+) {
   const elements: Partial<Record<SoundSlot, HTMLAudioElement>> = {};
   let context: AudioContext | undefined;
+  let tone: OscillatorNode | undefined;
+  let envelope: GainNode | undefined;
+  let current: SoundSlot | undefined;
+  let previewing = false;
+  let lastSubmit = -Infinity;
+  const volume = () => number('volume', 20, 0, 100) / 100;
 
-  const unsubscribers = (['play', 'pause', 'submit'] as const).map((slot) =>
-    watchAsset('sound-pack', (value) => {
-      assets[slot] = value;
-      if (!value) {
-        elements[slot]?.pause();
-        delete elements[slot];
-      } else if (elements[slot]?.src !== value) {
-        elements[slot]?.pause();
-        elements[slot] = new Audio(value);
-      }
+  function stop() {
+    if (current) elements[current]?.pause();
+    if (tone) {
+      tone.onended = null;
+      tone.stop();
+      tone.disconnect();
+      envelope?.disconnect();
+      tone = envelope = undefined;
+    }
+    current = undefined;
+  }
+
+  const unsubscribers = (['play', 'pause', 'submit'] as const).map(slot =>
+    watchAsset('sound-pack', value => {
+      if (current === slot) stop();
+      if (value) elements[slot] = new Audio(value);
+      else delete elements[slot];
     }, slot, 'audio'),
   );
 
-  function play(slot: SoundSlot) {
-    const volume = number('volume', 20, 0, 100) / 100;
-    if (!volume || signal.aborted) return;
-    if (assets[slot]) {
-      const audio = elements[slot] ?? (elements[slot] = new Audio(assets[slot]));
-      audio.volume = volume;
+  function play(slot: SoundSlot, preview = false) {
+    if (signal.aborted || (!preview && !enabled(slot))) return;
+    if (!preview && slot === 'pause' && performance.now() - lastSubmit < 250) return;
+    stop();
+    const level = volume();
+    if (!level) return;
+    current = slot;
+    previewing = preview;
+    if (!preview && slot === 'submit') lastSubmit = performance.now();
+    const audio = elements[slot];
+    if (audio) {
+      audio.volume = level;
       audio.currentTime = 0;
       void audio.play().catch(() => {});
       return;
     }
-    const frequency = SLOT_FREQ[slot];
     context ??= new AudioContext();
     if (context.state === 'suspended') void context.resume().catch(() => {});
-    const tone = context.createOscillator();
-    const gain = context.createGain();
+    tone = context.createOscillator();
+    envelope = context.createGain();
     const start = context.currentTime;
-    tone.frequency.value = frequency;
-    gain.gain.setValueAtTime(0, start);
-    gain.gain.linearRampToValueAtTime(volume * 0.3, start + 0.008);
-    gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.16);
-    tone.connect(gain).connect(context.destination);
+    tone.frequency.value = SLOT_FREQ[slot];
+    envelope.gain.setValueAtTime(0, start);
+    envelope.gain.linearRampToValueAtTime(level * 0.3, start + 0.008);
+    envelope.gain.exponentialRampToValueAtTime(0.0001, start + 0.16);
+    tone.connect(envelope).connect(context.destination);
+    tone.onended = stop;
     tone.start(start);
     tone.stop(start + 0.17);
   }
@@ -54,16 +75,19 @@ export function soundPack(number: NumericSetting, video: HTMLVideoElement, signa
     if (!atEnd) play('pause');
   }, { signal });
   signal.addEventListener('abort', () => {
-    for (const audio of Object.values(elements)) audio?.pause();
-    for (const stop of unsubscribers) stop();
+    stop();
+    for (const unsubscribe of unsubscribers) unsubscribe();
     void context?.close();
   });
 
   return {
     chime: () => play('submit'),
-    preview: (slot?: string) => {
-      const resolved: SoundSlot = slot === 'play' || slot === 'pause' || slot === 'submit' ? slot : 'submit';
-      play(resolved);
+    preview: (slot?: string) => play(slot === 'play' || slot === 'pause' ? slot : 'submit', true),
+    update() {
+      if (!current) return;
+      const audio = elements[current];
+      if ((!previewing && !enabled(current)) || !volume() || !audio) stop();
+      else audio.volume = volume();
     },
   };
 }
@@ -88,12 +112,12 @@ export function soundBooster(number: NumericSetting, video: HTMLVideoElement, si
   let warned = false;
 
   function warn() {
-    if (!warned) unavailable();
+    if (!warned && !signal.aborted) unavailable();
     warned = true;
   }
 
   function isCorsReadable() {
-    if (video.crossOrigin) return true;
+    if (video.crossOrigin !== null) return true;
     try {
       return new URL(video.currentSrc, location.href).origin === location.origin;
     } catch {
@@ -103,16 +127,21 @@ export function soundBooster(number: NumericSetting, video: HTMLVideoElement, si
 
   function connect() {
     if (release || video.paused || video.readyState < 2 || !video.currentSrc) return;
-    if (isCorsReadable() || elementGraphs.has(video)) {
+    if (isCorsReadable()) {
       try {
         let graph = elementGraphs.get(video);
         if (!graph) {
           const ctx = new AudioContext();
-          const source = ctx.createMediaElementSource(video);
           const bass = ctx.createBiquadFilter();
           const treble = ctx.createBiquadFilter();
           const gain = ctx.createGain();
           const compressor = ctx.createDynamicsCompressor();
+          compressor.threshold.value = -1;
+          compressor.knee.value = 1;
+          compressor.ratio.value = 12;
+          let source: MediaElementAudioSourceNode;
+          try { source = ctx.createMediaElementSource(video); }
+          catch (error) { void ctx.close(); throw error; }
           bass.type = 'lowshelf';
           bass.frequency.value = 250;
           treble.type = 'highshelf';
@@ -164,12 +193,18 @@ export function soundBooster(number: NumericSetting, video: HTMLVideoElement, si
     // Cross-origin clip without CORS attribute: never call createMediaElementSource
     // (it would silence native audio). Try captureStream() as a best-effort fallback.
     try {
-      const stream = (video as HTMLVideoElement & { captureStream?: () => MediaStream }).captureStream?.();
+      const media = video as HTMLVideoElement & { captureStream?: () => MediaStream; mozCaptureStream?: () => MediaStream };
+      const stream = (media.captureStream ?? media.mozCaptureStream)?.call(media);
       if (!stream) return warn();
       for (const track of stream.getVideoTracks()) track.stop();
       const audio = stream.getAudioTracks();
-      if (!audio.length) return warn();
-      const ctx = new AudioContext();
+      if (!audio.length || audio.every(track => track.muted || track.readyState === 'ended')) {
+        for (const track of audio) track.stop();
+        return warn();
+      }
+      let ctx: AudioContext;
+      try { ctx = new AudioContext(); }
+      catch (error) { for (const track of audio) track.stop(); throw error; }
       release = () => {
         for (const track of audio) track.stop();
         void ctx.close();
@@ -183,8 +218,11 @@ export function soundBooster(number: NumericSetting, video: HTMLVideoElement, si
       treble.type = 'highshelf';
       bass.frequency.value = 250;
       treble.frequency.value = 4000;
+      const compressor = ctx.createDynamicsCompressor();
+      compressor.threshold.value = -1;
+      compressor.knee.value = 1;
       ctx.createMediaStreamSource(new MediaStream(audio)).connect(bass).connect(treble).connect(gain)
-        .connect(ctx.createDynamicsCompressor()).connect(ctx.destination);
+        .connect(compressor).connect(ctx.destination);
       adjust = () => {
         bass.gain.value = number('bass', 0, -12, 12);
         treble.gain.value = number('treble', 0, -12, 12);
@@ -199,7 +237,11 @@ export function soundBooster(number: NumericSetting, video: HTMLVideoElement, si
     }
   }
 
-  video.addEventListener('playing', connect, { signal });
+  video.addEventListener('playing', () => {
+    connect();
+    const ctx = elementGraphs.get(video)?.ctx;
+    if (ctx?.state === 'suspended') void ctx.resume().catch(warn);
+  }, { signal });
   video.addEventListener('volumechange', () => adjust?.(), { signal });
   video.addEventListener('emptied', () => {
     warned = false;

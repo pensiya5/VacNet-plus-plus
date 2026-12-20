@@ -1,5 +1,8 @@
 import type { Locale } from './messages';
 
+// Saved 1.0.0 drafts and the original catalog include these descriptions.
+export const legacyGoalDescriptions = ["Set a daily clip target in Statistics, track your streak and get halfway and completion notifications.","Задайте цель в статистике, поддерживайте серию дней и получайте уведомления на половине и при выполнении цели.","Fija una meta diaria en Estadísticas, sigue tu racha y recibe avisos a mitad de camino y al completarla.","Lege in der Statistik ein Tagesziel fest, verfolge deine Serie und erhalte Hinweise bei der Hälfte und beim Erreichen des Ziels.","Defina a meta diária em Estatísticas, acompanhe a sequência e receba avisos na metade e ao concluir.","在统计中设置每日目标，查看连续达标天数，并在完成一半和全部时收到通知。"];
+
 const labels = {
   store: ["Store","Магазин","Tienda","Store","Loja","商店"],
   goal: ["Daily goal","Цель на день","Meta diaria","Tagesziel","Meta diária","每日目标"],
@@ -7,13 +10,18 @@ const labels = {
   streak: ["Day streak","Дней подряд","Días seguidos","Tage in Folge","Dias seguidos","连续天数"],
   done: ["Daily goal reached!","Цель на сегодня выполнена!","¡Meta diaria cumplida!","Tagesziel erreicht!","Meta diária alcançada!","已达成今日目标！"],
   half: ["Halfway to your goal","Половина цели пройдена","Mitad de la meta","Halbes Tagesziel erreicht","Metade da meta alcançada","已完成一半"],
-  goalInfo: ["Set a daily clip target in Statistics, track your streak and get halfway and completion notifications.","Задайте цель в статистике, поддерживайте серию дней и получайте уведомления на половине и при выполнении цели.","Fija una meta diaria en Estadísticas, sigue tu racha y recibe avisos a mitad de camino y al completarla.","Lege in der Statistik ein Tagesziel fest, verfolge deine Serie und erhalte Hinweise bei der Hälfte und beim Erreichen des Ziels.","Defina a meta diária em Estatísticas, acompanhe a sequência e receba avisos na metade e ao concluir.","在统计中设置每日目标，查看连续达标天数，并在完成一半和全部时收到通知。"],
+  goalInfo: ["Set a daily clip target, track your streak and get notified at 50% and 100%.","Задайте число клипов на день, следите за серией дней и получайте уведомления на 50% и 100% цели.","Fija una meta diaria de clips, sigue tu racha y recibe avisos al llegar al 50 % y al 100 %.","Lege ein Tagesziel für Clips fest, verfolge deine Serie und erhalte Hinweise bei 50 % und 100 %.","Defina uma meta diária de clipes, acompanhe sua sequência e receba avisos ao atingir 50% e 100%.","设置每日片段目标，查看连续达标天数，并在完成 50% 和 100% 时收到通知。"],
+  belowVerdict: ["Show progress below “Your verdict”","Показывать прогресс под панелью «Ваш вердикт»","Mostrar el progreso debajo de «Tu veredicto»","Fortschritt unter „Dein Urteil“ anzeigen","Mostrar progresso abaixo de “Seu veredito”","在“您的裁决”下方显示进度"],
   dailyInfo: ["Counts distinct tasks with a local verdict today. Bad clips are excluded.","Учитываются разные задания с ответом за сегодня. Жалобы на клип не считаются.","Cuenta tareas distintas con respuesta local hoy, excepto clips defectuosos.","Zählt verschiedene Aufgaben mit lokalem Urteil heute, ohne defekte Clips.","Conta tarefas distintas com veredito local hoje, exceto clipes ruins.","统计今天已在本地判定的不同任务，不计问题片段。"],
-  apply: ["Apply","Применить","Aplicar","Übernehmen","Aplicar","应用"],
   connect: ["Load from link","Загрузить по ссылке","Cargar enlace","Link laden","Carregar por link","从链接加载"],
   offline: ["Built-in catalog","Встроенный каталог","Catálogo integrado","Integrierter Katalog","Catálogo integrado","内置目录"],
   connected: ["Connected","Подключено","Conectado","Verbunden","Conectado","已连接"],
-  failed: ["Catalog unavailable or incompatible. Check the link and the local server.","Каталог недоступен или несовместим. Проверьте ссылку и локальный сервер.","Catálogo no disponible o incompatible. Revisa el enlace y el servidor local.","Katalog fehlt oder ist inkompatibel. Link und lokalen Server prüfen.","Catálogo indisponível ou incompatível. Confira o link e o servidor local.","目录不可用或不兼容，请检查链接和本地服务器。"],
+  invalidStoreUrl: ["Unsupported catalog URL. For a local server, use http://127.0.0.1:47815/catalog.json or change the port.","Неподдерживаемая ссылка. Для локального сервера укажите http://127.0.0.1:47815/catalog.json или замените порт.","URL de catálogo no válida. Usa http://127.0.0.1:47815/catalog.json para el servidor local o cambia el puerto.","Ungültige Katalog-URL. Verwende lokal http://127.0.0.1:47815/catalog.json oder ändere den Port.","URL de catálogo inválida. Use http://127.0.0.1:47815/catalog.json para o servidor local ou altere a porta.","目录链接不受支持。本地服务器请使用 http://127.0.0.1:47815/catalog.json 或修改端口。"],
+  storeDisconnected: ["The extension did not respond. Reload the extension and refresh this tab.","Расширение не ответило. Перезагрузите расширение и обновите вкладку.","La extensión no respondió. Vuelve a cargar la extensión y actualiza esta pestaña.","Die Erweiterung antwortet nicht. Lade die Erweiterung und diesen Tab neu.","A extensão não respondeu. Recarregue a extensão e atualize esta aba.","扩展程序未响应。请重新加载扩展程序并刷新此标签页。"],
+  catalogUnavailable: ["Could not read the catalog. Check the server or use the built-in catalog.","Не удалось получить каталог. Проверьте сервер или используйте встроенный каталог.","No se pudo leer el catálogo. Comprueba el servidor o usa el catálogo integrado.","Katalog konnte nicht geladen werden. Prüfe den Server oder nutze den integrierten Katalog.","Não foi possível ler o catálogo. Verifique o servidor ou use o catálogo integrado.","无法读取目录。请检查服务器或使用内置目录。"],
+  invalidCatalog: ["The server returned an invalid catalog. Check the format of catalog.json.","Сервер ответил, но каталог не прошёл проверку. Проверьте формат catalog.json.","El catálogo recibido no es válido. Comprueba el formato de catalog.json.","Der empfangene Katalog ist ungültig. Prüfe das Format von catalog.json.","O catálogo recebido é inválido. Verifique o formato de catalog.json.","服务器返回的目录无效。请检查 catalog.json 的格式。"],
+  packageUnavailable: ["Could not download the plugin. Check the server and reload the catalog.","Не удалось скачать плагин. Проверьте сервер и загрузите каталог заново.","No se pudo descargar el complemento. Comprueba el servidor y vuelve a cargar el catálogo.","Das Plugin konnte nicht geladen werden. Prüfe den Server und lade den Katalog neu.","Não foi possível baixar o plugin. Verifique o servidor e recarregue o catálogo.","无法下载插件。请检查服务器并重新加载目录。"],
+  invalidPackage: ["Plugin verification failed. Update the extension and reload the catalog.","Плагин не прошёл проверку. Обновите расширение и загрузите каталог заново.","El complemento no pasó la verificación. Actualiza la extensión y vuelve a cargar el catálogo.","Plugin-Prüfung fehlgeschlagen. Aktualisiere die Erweiterung und lade den Katalog neu.","Falha na verificação do plugin. Atualize a extensão e recarregue o catálogo.","插件验证失败。请更新扩展程序并重新加载目录。"],
   link: ["Catalog URL","Ссылка на каталог","URL del catálogo","Katalog-URL","URL do catálogo","目录链接"],
   private: ["For a private catalog run node serve.mjs in the plugin repository.","Для приватного каталога запустите node serve.mjs в репозитории плагинов.","Para el catálogo privado ejecuta node serve.mjs en el repositorio de plugins.","Für den privaten Katalog node serve.mjs im Plugin-Repository ausführen.","Para o catálogo privado execute node serve.mjs no repositório de plugins.","在插件仓库运行 node serve.mjs 启用私有目录。"],
   magnifier: ["Magnifier","Лупа","Lupa","Lupe","Lupa","放大镜"],
@@ -24,7 +32,7 @@ const labels = {
   slowInfo: ["Hold Shift to slow playback. Release to restore speed.","Удерживайте Shift для замедления. Отпустите для возврата к прежней скорости.","Mantén Shift para ralentizar y suelta para restaurar.","Umschalt für Zeitlupe halten, zum Fortsetzen loslassen.","Segure Shift para desacelerar e solte para restaurar a velocidade.","按住 Shift 慢放，松开恢复原速。"],
   rate: ["Slow speed","Скорость замедления","Velocidad lenta","Zeitlupentempo","Velocidade lenta","慢放速度"],
   mouse: ["Mouse Control","Управление мышью","Control del ratón","Maussteuerung","Controle do mouse","鼠标控制"],
-  mouseInfo: ["Scroll on video to seek. Shift + wheel changes speed. Middle click toggles zoom.","Колесо на видео перематывает, Shift с колесом меняет скорость. Средняя кнопка переключает зум.","Rueda para buscar, Shift y rueda para velocidad, clic central para zoom.","Mausrad spult, Umschalt mit Mausrad ändert das Tempo. Mittelklick zoomt.","Roda para buscar, Shift e roda para velocidade, botão do meio para zoom.","滚轮快进或后退，Shift 加滚轮调速，中键切换缩放。"],
+  mouseInfo: ["Customize the wheel, Shift + wheel and middle click on video.","Настройте колесо, Shift с колесом и среднюю кнопку для работы с видео.","Personaliza la rueda, Shift y rueda y el clic central.","Mausrad, Umschalt mit Mausrad und Mittelklick anpassen.","Configure a roda, Shift com a roda e o clique do meio.","自定义滚轮、Shift 加滚轮和中键。"],
   step: ["Seek step (seconds)","Шаг перемотки (сек.)","Salto (segundos)","Sprung (Sekunden)","Salto (segundos)","跳转秒数"],
   boost: ["Sound Booster","Усилитель звука","Amplificador de audio","Audioverstärker","Amplificador de áudio","声音增强"],
   boostInfo: ["Amplify available clip audio and adjust bass and treble.","Усильте звук клипа и настройте низкие и высокие частоты.","Amplifica el audio del clip y ajusta graves y agudos.","Clipton verstärken und Bässe und Höhen anpassen.","Amplifique o áudio e ajuste graves e agudos.","放大片段声音并调节低音和高音。"],
@@ -40,7 +48,19 @@ const labels = {
   event: ["Jump to event","К событию","Ir al evento","Zum Ereignis","Ir ao evento","跳到事件"],
   duplicate: ["Choose a different key for each action.","Выберите разные клавиши для действий.","Usa una tecla distinta para cada acción.","Für jede Aktion eine andere Taste wählen.","Escolha uma tecla diferente para cada ação.","请为每个操作选择不同按键。"],
   stream: ["Streamer Mode","Режим стримера","Modo streamer","Streaming-Modus","Modo streamer","直播模式"],
-  streamInfo: ["Hide nickname, clip details, history and metrics on the review page.","Скрывает ник, детали клипа, журнал и метрики на странице проверки.","Oculta apodo, detalles, historial y métricas en la revisión.","Blendet Namen, Clipdetails, Verlauf und Messwerte aus.","Oculta apelido, detalhes, histórico e métricas na revisão.","在审核页面隐藏昵称、片段信息、历史和指标。"],
+  streamInfo: ["Replace only your nickname with “Reviewer”.","Заменяет только ваш ник на «Проверяющий».","Sustituye solo tu apodo por «Revisor».","Ersetzt nur den Spitznamen durch „Prüfer“.","Substitui apenas seu apelido por “Avaliador”.","仅将昵称替换为“审查员”。"],
+  wheel: ["Mouse wheel","Колесо мыши","Rueda del ratón","Mausrad","Roda do mouse","鼠标滚轮"],
+  shiftWheel: ["Shift + wheel","Shift + колесо","Shift + rueda","Umschalt + Mausrad","Shift + roda","Shift + 滚轮"],
+  middle: ["Middle click","Средняя кнопка","Clic central","Mittelklick","Clique do meio","中键"],
+  invert: ["Reverse wheel direction","Инвертировать прокрутку","Invertir desplazamiento","Scrollrichtung umkehren","Inverter rolagem","反转滚动方向"],
+  seek: ["Seek","Перемотка","Desplazar","Spulen","Avançar ou recuar","快进或后退"],
+  speed: ["Speed","Скорость","Velocidad","Tempo","Velocidade","播放速度"],
+  stepFrame: ["Frame by frame","По кадрам","Fotograma a fotograma","Einzelbilder","Quadro a quadro","逐帧"],
+  off: ["Off","Выключено","Desactivado","Aus","Desativado","关闭"],
+  fit: ["Image fit","Размещение","Ajuste de imagen","Bildanpassung","Ajuste da imagem","图片尺寸"],
+  cover: ["Fill screen","Заполнить экран","Rellenar pantalla","Bildschirm füllen","Preencher tela","铺满屏幕"],
+  contain: ["Fit whole image","Показать целиком","Mostrar completa","Ganzes Bild","Mostrar inteira","完整显示"],
+  position: ["Vertical position (%)","Положение по вертикали (%)","Posición vertical (%)","Vertikale Position (%)","Posição vertical (%)","垂直位置 (%)"],
   background: ["Custom Background","Свой фон","Fondo personalizado","Eigener Hintergrund","Fundo personalizado","自定义背景"],
   bgInfo: ["Choose a local JPG, PNG or WebP up to 2 MB.","Выберите JPG, PNG или WebP с компьютера до 2 МБ.","Elige un JPG, PNG o WebP local de hasta 2 MB.","Lokales JPG, PNG oder WebP bis 2 MB auswählen.","Escolha JPG, PNG ou WebP local de até 2 MB.","选择不超过 2 MB 的本地 JPG、PNG 或 WebP。"],
   dim: ["Darkening (%)","Затемнение (%)","Oscurecimiento (%)","Abdunklung (%)","Escurecimento (%)","变暗 (%)"],
@@ -63,4 +83,8 @@ const index: Record<Locale, number> = { en: 0, ru: 1, es: 2, de: 3, 'pt-BR': 4, 
 
 export function storeCopy(locale: Locale) {
   return Object.fromEntries(Object.entries(labels).map(([key, values]) => [key, values[index[locale]]])) as Record<keyof typeof labels, string>;
+}
+
+export function legacyGoalDescription(locale: Locale) {
+  return legacyGoalDescriptions[index[locale]]!;
 }

@@ -188,22 +188,31 @@ test('installs eight review tools and restores playback after temporary controls
     await panel.getByRole('listitem').locator('input[type=file]').setInputFiles('public/icons/48.png');
     await expect(panel.getByRole('button', { name: 'Remove file' })).toBeVisible();
     await expect(page.locator('[data-vacnet-background]')).toBeVisible();
+    const preview = panel.getByRole('img', { name: 'Custom Background' });
+    await expect(preview).toBeVisible();
+    await panel.getByLabel('Image fit').selectOption('contain');
+    await expect(preview).toHaveCSS('background-size', /contain/);
     await page.screenshot({ path: 'artifacts/portal/custom-background.png' });
     await panel.getByRole('switch').click();
     await expect(page.locator('[data-vacnet-background]')).toHaveCount(0);
     await expect(page.locator('.vacnet-nickname')).toBeHidden();
     await expect(page.locator('.PageHeader a[href*="/oauth/logout"]')).toBeVisible();
     await panel.getByRole('button', { name: 'Close panel' }).click();
-    await expect(page.locator('.vacnet-clip-details')).toHaveCSS('display', 'none');
-    const verdict = page.locator('.verdict-column');
-    const bottomGap = (selector: string) => verdict.evaluate((box, selector) =>
-      box.getBoundingClientRect().bottom - box.querySelector(selector)!.getBoundingClientRect().bottom, selector);
-    await expect.poll(() => bottomGap('.verdictbuttons')).toBeLessThan(32);
+    await expect(page.locator('.vacnet-clip-details')).toBeVisible();
+    await expect(page.locator('.vacnet-nickname-mask')).toHaveText('Reviewer');
+    await expect(page.locator('.vacnet-nickname-mask')).toBeVisible();
+    await expect(page.locator('.vacnet-reviewed-total').first()).toBeVisible();
+    await footer.getByRole('button', { name: 'Clip history', exact: true }).click();
+    await expect(panel.getByRole('searchbox').first()).toBeVisible();
+    await panel.getByRole('button', { name: 'Close panel' }).click();
+    await footer.getByRole('button', { name: 'Developer metrics', exact: true }).click();
+    await expect(panel.getByRole('button', { name: /Copy/ }).first()).toBeVisible();
+    await panel.getByRole('button', { name: 'Close panel' }).click();
     await page.screenshot({ path: 'artifacts/portal/streamer-verdict.png' });
     await page.evaluate(() => document.dispatchEvent(new Event('fixture:watched')));
     await page.locator('input[name=cheating][value=negative]').press('Space');
     await expect(page.locator('#submitVerdictButton')).toBeVisible();
-    await expect.poll(() => bottomGap('#submitVerdictButton')).toBeLessThan(32);
+    await expect(page.locator('.vacnet-clip-details')).toBeVisible();
     await page.locator('#backbutton').click();
     const video = page.locator('video').first();
     await video.evaluate((v: HTMLVideoElement) => {
@@ -228,13 +237,31 @@ test('installs eight review tools and restores playback after temporary controls
     await page.mouse.wheel(0, 100);
     await expect(video).toHaveJSProperty('currentTime', 3);
     await page.mouse.down({ button: 'right' });
-    await expect(page.locator('[data-vacnet-lens]')).toBeVisible();
+    const lens = page.locator('[data-vacnet-lens]');
+    await expect(lens).toBeVisible();
+    const box = (await video.boundingBox())!;
+    await page.mouse.move(box.x + 4, box.y + 4);
+    await expect.poll(async () => Math.abs((await lens.boundingBox())!.x - box.x)).toBeLessThan(3);
+    await expect.poll(async () => Math.abs((await lens.boundingBox())!.y - box.y)).toBeLessThan(3);
+    await lens.screenshot({ path: 'artifacts/portal/magnifier-edge.png' });
+    await page.mouse.wheel(0, -100);
+    await expect(video).toHaveJSProperty('currentTime', 3);
     await page.mouse.up({ button: 'right' });
     await expect(page.locator('[data-vacnet-lens]')).toHaveCount(0);
     await footer.getByRole('button', { name: 'Plugins', exact: true }).click();
+    await panel.getByRole('searchbox').fill('mouse-control');
+    await panel.getByLabel('Reverse wheel direction').check();
+    await panel.getByLabel('Middle click').selectOption('play');
+    await panel.getByRole('button', { name: 'Close panel' }).click();
+    await video.hover({ force: true });
+    await page.mouse.wheel(0, 100);
+    await expect(video).toHaveJSProperty('currentTime', 5);
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2, { button: 'middle' });
+    await expect(video).toHaveJSProperty('paused', false);
+    await footer.getByRole('button', { name: 'Plugins', exact: true }).click();
     await panel.getByRole('searchbox').fill('streamer-mode');
     await panel.getByRole('switch').click();
-    await expect(page.locator('[data-vacnet-streaming]')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Hide nickname', exact: true })).toBeEnabled();
     await panel.getByRole('button', { name: 'Close panel' }).click();
     await expect(page.locator('.vacnet-clip-details')).toBeVisible();
   } finally { await context.close(); }
@@ -276,8 +303,27 @@ test('installs the timer and video filters and preserves the timer when resettin
     await expect(panel.getByLabel('Brightness %')).toHaveValue('100');
     await panel.getByRole('button', { name: 'Close panel' }).click();
     await footer.getByRole('button', { name: 'Developer metrics', exact: true }).click();
-    await expect(panel.getByRole('region', { name: 'Review timer' })).toContainText('Current clip');
+    const timer = panel.getByRole('region', { name: 'Review timer' });
+    await expect(timer).toHaveCount(0);
+    await footer.getByRole('button', { name: 'Statistics', exact: true }).click();
+    await expect(timer.getByRole('term')).toHaveText(['Current clip', 'Clips in the last hour']);
+    await expect(timer.locator('dd').last()).toHaveText('0');
+    const video = page.locator('video').first();
+    await video.evaluate((v: HTMLVideoElement) => v.play());
+    await expect(timer.locator('dd').first()).not.toHaveText('0.0 s');
+    await video.evaluate((v: HTMLVideoElement) => v.pause());
+    await panel.getByRole('button', { name: 'Close panel' }).click();
+    await page.evaluate(() => document.dispatchEvent(new Event('fixture:watched')));
+    for (const answer of ['negative', 'skip']) {
+      await page.locator('input[name=cheating][value=' + answer + ']').press('Space');
+      await page.locator('#submitVerdictButton').click();
+    }
+    await footer.getByRole('button', { name: 'Statistics', exact: true }).click();
+    await expect(timer.locator('dd').last()).toHaveText('1');
+    await panel.screenshot({ path: 'artifacts/portal/review-timer-statistics.png' });
     await page.reload();
+    await footer.getByRole('button', { name: 'Statistics', exact: true }).click();
+    await expect(timer.locator('dd').last()).toHaveText('1');
     await footer.getByRole('button', { name: 'Plugins', exact: true }).click();
     await expect(panel.getByText('Running', { exact: true })).toHaveCount(2);
     await expect(panel.getByLabel('Brightness %')).toHaveValue('100');
@@ -716,7 +762,7 @@ test('enhances the native VACNet layout with shared geometry, toolbar, presets m
     expect(exported).not.toContain('/vacnet/view');
     expect(exported).not.toContain('/vacnet/test-clip.webm');
 
-    // Plugins panel: paste working Review timer example -> Save and apply -> runs in sandbox -> card appears in Metrics.
+    // The timer example runs in the sandbox and appears only in Statistics.
     await footer.getByRole('button', { name: 'Plugins', exact: true }).click();
     await right.getByRole('button', { name: 'Paste example' }).click();
     await right.getByRole('button', { name: 'Save and apply' }).click();
@@ -724,13 +770,13 @@ test('enhances the native VACNet layout with shared geometry, toolbar, presets m
     await expect(right.getByText('Running', { exact: true })).toBeVisible();
     await expect(page.locator('body')).not.toHaveAttribute('data-executed', /.+/);
 
-    // 12-row Developer metrics + live Review timer plugin card.
+    await footer.getByRole('button', { name: 'Statistics', exact: true }).click();
+    await expect(right.getByRole('region', { name: 'Review timer' })).toContainText('Current clip');
     await footer.getByRole('button', { name: 'Developer metrics', exact: true }).click();
-    await expect(right.getByText('10.5.0', { exact: true })).toBeVisible();
+    await expect(right.getByText('10.10.0', { exact: true })).toBeVisible();
     await expect(right.getByText('Composite clip key', { exact: true })).toBeVisible();
     await expect(right.getByText('Identification status', { exact: true })).toBeVisible();
-    await expect(right.getByRole('region', { name: 'Review timer' })).toBeVisible();
-    await expect(right.getByText(/Current clip:/)).toBeVisible();
+    await expect(right.getByRole('region', { name: 'Review timer' })).toHaveCount(0);
     await page.screenshot({ path: 'artifacts/portal/compact-04-metrics.png' });
     await right.getByRole('button', { name: 'Close panel' }).click();
 

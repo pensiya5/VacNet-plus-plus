@@ -6,8 +6,9 @@ import { liveCopy } from '../i18n/liveCopy';
 import { messages, type Locale } from '../i18n/messages';
 import { mountSourceLink } from './headerChrome';
 import {
-  localFingerprint, MATCH_ID_LABELS, mediaIdentity, NATIVE_MARKER_SELECTOR, readPublishedDetails,
-  resolveClipEventTime, TASK_ID_LABELS, type NativeReview,
+  CLIP_RANGE_LABELS, CLIP_RANGE_PATTERN, localFingerprint, MATCH_ID_LABELS, mediaIdentity, NATIVE_MARKER_SELECTOR,
+  parsePublishedClipRange, readPublishedDetails, readScriptClipRange, resolveClipEventTime, TASK_ID_LABELS,
+  type NativeReview,
 } from './nativeReview';
 
 const metadataSources = '#detailsModalContent, .ClipCount, .panel-clipcount';
@@ -15,11 +16,9 @@ const taskIdLabels = TASK_ID_LABELS;
 const videoIdLabels = ['video id', 'id видео'];
 const videoStatusLabels = [...new Set(Object.values(liveCopy).map(({ videoStatus }) => videoStatus.toLowerCase()))];
 const clipStatusLabels = [...new Set(Object.values(liveCopy).map(({ clipStatus }) => clipStatus.toLowerCase()))];
-const clipRangeLabels = ['segment', 'clip range', 'отрезок', 'отрезок клипа'];
 const eventTimeLabels = ['event time', 'время события'];
 const freshValues = new Set([...Object.values(liveCopy).map(({ clipNew }) => clipNew.toLowerCase()), 'новое']);
 const repeatValues = new Set(Object.values(liveCopy).map(({ clipRepeat }) => clipRepeat.toLowerCase()));
-const segmentPattern = /^(\d+(?:[.,]\d+)?)\s*[-–—]\s*(\d+(?:[.,]\d+)?)$/;
 
 const metadataFields = [
   { key: 'videoStatus', aliases: videoStatusLabels },
@@ -27,7 +26,7 @@ const metadataFields = [
   { key: 'clipDate', aliases: ['clip date', 'дата клипа'] },
   { key: 'videoId', aliases: videoIdLabels },
   { key: 'taskId', aliases: taskIdLabels },
-  { key: 'clipRange', aliases: clipRangeLabels },
+  { key: 'clipRange', aliases: CLIP_RANGE_LABELS },
   { key: 'eventTime', aliases: eventTimeLabels },
 ] as const;
 
@@ -43,11 +42,10 @@ const knownAliases = new Set([
 export function readHistoryMetadata(document: Document, source?: string) {
   const { map, matchUrl } = readPublishedDetails(document);
   const pick = (aliases: readonly string[]) => aliases.map(key => map.get(key)).find(Boolean);
-  const segment = pick(clipRangeLabels)?.replaceAll(',', '.').match(segmentPattern);
   const event = pick(eventTimeLabels)?.replace(',', '.');
   const readId = (labels: readonly string[]) => labels.map((label) => map.get(label)).find(isPublishedTaskId);
   return {
-    range: segment && Number(segment[2]) >= Number(segment[1]) ? { start: Number(segment[1]), end: Number(segment[2]) } : undefined,
+    range: parsePublishedClipRange(map) ?? readScriptClipRange(document),
     eventTime: event && /^-?\d+(?:\.\d+)?$/.test(event) ? Number(event) : undefined,
     publishedTaskId: readId(taskIdLabels),
     publishedVideoId: readId(videoIdLabels) ?? publicReplayUrl(source)?.match(/\/cl_([a-f0-9]{64})\.webm$/i)?.[1],
@@ -164,7 +162,10 @@ export function LiveReviewChrome({
 
     function updateDetails() {
       const { map, rows } = readPublishedDetails(document);
-      const derivedRange = Number.isFinite(video.duration) && video.duration > 0 ? `0.000 → ${video.duration.toFixed(3)}` : undefined;
+      const scriptRange = readScriptClipRange(document);
+      const derivedRange = scriptRange
+        ? `${scriptRange.start.toFixed(3)} → ${scriptRange.end.toFixed(3)}`
+        : Number.isFinite(video.duration) && video.duration > 0 ? `0.000 → ${video.duration.toFixed(3)}` : undefined;
       const marker = resolveClipEventTime(review, formatRef.current, eventTimeRef.current);
       const derivedEvent = marker !== undefined ? `${marker.toFixed(3)} ${t.seconds}` : undefined;
       const currentNovelty = noveltyRef.current;
@@ -178,7 +179,7 @@ export function LiveReviewChrome({
                 : undefined;
         const isStatus = key === 'videoStatus' || key === 'clipStatus';
         const resolved = key === 'clipRange'
-          ? websiteValue?.replace(segmentPattern, '$1 → $2') ?? derivedRange
+          ? websiteValue?.replace(CLIP_RANGE_PATTERN, '$1 → $2') ?? derivedRange
           : key === 'clipDate'
             ? clipDateRef.current ?? websiteValue
             : isStatus

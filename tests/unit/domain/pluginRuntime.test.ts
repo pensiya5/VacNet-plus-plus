@@ -153,6 +153,17 @@ it('computes plugin deduplication, matchTimestamp, matchId, and query-stripped s
       matchCell.textContent = placeholder;
       expect(buildClipEventPayload(review, 'modern', 'd'.repeat(24), 'new-clip').clip.matchId).toBeUndefined();
     }
+
+    Object.defineProperty(review.video, 'duration', { value: 120, configurable: true });
+    const script = document.createElement('script');
+    script.textContent = 'const startTime = 20; const endTime = startTime + 15; if (typeof videojs === "function") videojs("video");';
+    container.append(script);
+    expect(buildClipEventPayload(review, 'modern', 'd'.repeat(24), 'new-clip').clip.range).toEqual({ start: 20, end: 35 });
+
+    const segmentRow = document.createElement('tr');
+    segmentRow.innerHTML = '<td>Segment</td><td>5.000 - 12.000</td>';
+    container.querySelector('.detailstable')!.append(segmentRow);
+    expect(buildClipEventPayload(review, 'modern', 'd'.repeat(24), 'new-clip').clip.range).toEqual({ start: 5, end: 12 });
   } finally {
     container.remove();
   }

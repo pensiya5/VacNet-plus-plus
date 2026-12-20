@@ -1,3 +1,4 @@
+import type { ClipMetadata } from '../domain/clipMetadata';
 import { isMatchUrl } from '../domain/history';
 import { REVIEW_VERDICT_GROUPS, type TaskFormat } from '../domain/task';
 import { matchesVerdictGroups, type VerdictAnswer, type VerdictId } from '../domain/verdict';
@@ -391,6 +392,66 @@ export function markerTime(review: NativeReview): number | undefined {
   if (!percentMatch || maxDuration === undefined) return;
   const fraction = parseFloat(percentMatch[1]!) / 100;
   if (fraction >= 0 && fraction <= 1) return maxDuration * fraction;
+}
+
+export const CLIP_RANGE_LABELS = ['segment', 'clip range', 'отрезок', 'отрезок клипа'] as const;
+export const CLIP_RANGE_PATTERN = /^(\d+(?:[.,]\d+)?)\s*[-–—]\s*(\d+(?:[.,]\d+)?)$/;
+
+export function parsePublishedClipRange(map: ReadonlyMap<string, string>): ClipMetadata['range'] | undefined {
+  const raw = CLIP_RANGE_LABELS.map((key) => map.get(key)).find(Boolean);
+  const segment = raw?.replaceAll(',', '.').match(CLIP_RANGE_PATTERN);
+  if (!segment) return undefined;
+  const start = Number(segment[1]);
+  const end = Number(segment[2]);
+  return Number.isFinite(start) && Number.isFinite(end) && end >= start ? { start, end } : undefined;
+}
+
+function stripJsComment(raw: string): string {
+  return raw.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/, '').trim();
+}
+
+export function readScriptClipRange(document: Document): ClipMetadata['range'] | undefined {
+  const element = document.querySelector<HTMLElement>('[data-start-time], [data-clip-start]');
+  if (element) {
+    const startRaw = (element.dataset.startTime ?? element.dataset.clipStart)?.trim();
+    const endRaw = (element.dataset.endTime ?? element.dataset.clipEnd)?.trim();
+    if (startRaw && endRaw) {
+      const start = Number(startRaw);
+      const end = Number(endRaw);
+      if (Number.isFinite(start) && Number.isFinite(end) && start >= 0 && end > start) {
+        return { start, end };
+      }
+    }
+  }
+
+  for (const script of document.querySelectorAll('script:not([src])')) {
+    const text = script.textContent;
+    if (!text || !/\bvideojs\s*\(/.test(text)) continue;
+    let startExpr: string | undefined;
+    let endExpr: string | undefined;
+    for (const match of text.matchAll(/(?:^|[;{\n])\s*(?:const|let|var)\s+([^;\n}]+)/g)) {
+      for (const part of match[1]!.split(',')) {
+        const binding = /^\s*(startTime|endTime)\s*=\s*(.+)$/.exec(part);
+        if (!binding) continue;
+        const cleaned = stripJsComment(binding[2]!);
+        if (binding[1] === 'startTime' && startExpr === undefined) startExpr = cleaned;
+        else if (binding[1] === 'endTime' && endExpr === undefined) endExpr = cleaned;
+      }
+    }
+    if (!startExpr || !endExpr || !/^\d+(?:\.\d+)?$/.test(startExpr)) continue;
+    const start = Number(startExpr);
+    let end: number | undefined;
+    if (/^\d+(?:\.\d+)?$/.test(endExpr)) {
+      end = Number(endExpr);
+    } else {
+      const offset = /^startTime\s*([+-])\s*(\d+(?:\.\d+)?)$/.exec(endExpr);
+      if (offset) end = offset[1] === '-' ? start - Number(offset[2]) : start + Number(offset[2]);
+    }
+    if (end !== undefined && Number.isFinite(start) && Number.isFinite(end) && start >= 0 && end > start) {
+      return { start, end };
+    }
+  }
+  return undefined;
 }
 
 export function readScriptEventTime(document: Document, maxDuration?: number): number | undefined {

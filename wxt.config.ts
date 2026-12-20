@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { stripTypeScriptTypes } from 'node:module';
 import { resolve } from 'node:path';
 import preact from '@preact/preset-vite';
 import { defineConfig } from 'wxt';
@@ -25,7 +27,9 @@ export default defineConfig({
           matches: ['https://www.counter-strike.net/*'],
         },
       ],
-    } : {}),
+    } : {
+      content_security_policy: { extension_pages: "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'" },
+    }),
     browser_specific_settings: {
       gecko: {
         id: '@vacnet-rewrite.pensiya5',
@@ -33,7 +37,13 @@ export default defineConfig({
       },
     },
   }),
-  vite: () => ({
+  vite: ({ browser }) => ({
+    // Compile the same port protocol for the Firefox guest without exposing extension globals.
+    define: browser === 'firefox' ? {
+      __VACNET_GUEST__: JSON.stringify(stripTypeScriptTypes(
+        readFileSync(resolve('src/portal/plugins/sandboxRuntime.ts'), 'utf8'),
+      ).replace('export function connectSandbox', 'function connectSandbox')),
+    } : {},
     plugins: [
       preact(),
       {

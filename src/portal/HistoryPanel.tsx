@@ -102,7 +102,6 @@ export function HistoryPanel({
   const [historyOnly, setHistoryOnly] = useState(false);
 
   async function readPluginsForBackup(): Promise<BackupPluginEntry[] | undefined> {
-    if (import.meta.env.FIREFOX) return undefined;
     try {
       const local = browser.storage.local as typeof browser.storage.local & { getKeys?: () => Promise<string[]> };
       const keys = typeof local.getKeys === 'function'
@@ -112,7 +111,7 @@ export function HistoryPanel({
       const values = keys ? await local.get(keys) : await local.get(null);
       return Object.entries(values).flatMap(([key, raw]) => {
         if (!key.startsWith(PLUGIN_DRAFT_PREFIX) || !isStoredPluginDraft(raw) || key !== PLUGIN_DRAFT_PREFIX + raw.id) return [];
-        const { revision: _revision, ...draft } = raw;
+        const { revision: _revision, store: _store, ...draft } = raw;
         const storedSettings = values[PLUGIN_SETTINGS_PREFIX + raw.id];
         return [{
           draft,

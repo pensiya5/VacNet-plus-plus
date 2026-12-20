@@ -127,6 +127,7 @@ function makeManifest(target: ReleaseTarget): Record<string, unknown> {
   return {
     ...base,
     background: { scripts: ['background.js'] },
+    content_security_policy: { extension_pages: "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'" },
     browser_specific_settings: {
       gecko: {
         id: '@vacnet-rewrite.pensiya5',
@@ -145,6 +146,7 @@ async function createSyntheticBuild(target: ReleaseTarget, dir: string) {
   };
 
   await write('manifest.json', JSON.stringify(makeManifest(target)));
+  if (target === 'firefox') await write('licenses/quickjs.txt', 'MIT');
   await write('background.js', 'console.log("bg");\n');
   await write('content-scripts/clip-loop.js', 'console.log("loop");\n');
   await write('content-scripts/live-review.js', 'console.log("content");\n');
@@ -279,6 +281,13 @@ it('validates Chrome and Firefox MV3 builds and catches manifest/asset violation
         await writeFile(path.join(dir, 'chunks', 'plugin-sandbox-test.js'), 'import "./shared-unexposed.js";\n');
       },
       expected: /non-exposed chunk: chunks\/shared-unexposed\.js/,
+    },
+    {
+      target: 'firefox',
+      mutate: dir => writeFile(path.join(dir, 'manifest.json'), JSON.stringify({
+        ...makeManifest('firefox'), content_security_policy: { extension_pages: "script-src 'self' 'unsafe-eval'" },
+      })),
+      expected: /Firefox extension CSP/,
     },
     {
       target: 'firefox',

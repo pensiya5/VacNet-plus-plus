@@ -43,12 +43,12 @@ export function PluginCards({
   onAction,
 }: {
   cards: readonly PluginCard[];
-  variant: 'metrics' | 'review';
+  variant: PluginCard['slot'];
   onAction: (pluginId: string, key: string, input?: string) => void;
 }) {
   if (cards.length === 0) return null;
   return (
-    <div className={variant === 'review' ? live.reviewCards : live.metricsCards}>
+    <div className={variant === 'review' ? live.reviewCards : variant === 'statistics' ? live.statisticsCards : live.metricsCards}>
       {cards.map((card) => (
         <section
           key={`${card.pluginId}:${card.slot}`}

@@ -2,6 +2,7 @@ import { failure, success, type Result } from '../../domain/result';
 import { LIVE_STORAGE_STATE_KEY, type StorageArea } from '../../storage/repository';
 import { GOAL_PROGRESS_KEY, isGoal, isGoalStreak } from '../../domain/dailyGoal';
 import { validPermissions, type Permission } from './pluginPermissions';
+import { storeSource } from './storeProtocol';
 
 export interface PluginDraft {
   author?: string;
@@ -14,7 +15,7 @@ export interface PluginDraft {
   source: string;
   enabled?: boolean;
 }
-export interface StoredPluginDraft extends PluginDraft { revision?: string }
+export interface StoredPluginDraft extends PluginDraft { revision?: string; store?: string }
 
 export const PLUGIN_DRAFT_PREFIX = 'vacnet.live.plugin-draft.';
 export const PLUGIN_ASSET_PREFIX = 'vacnet.live.plugin-asset.';
@@ -26,7 +27,7 @@ export const MAX_PLUGINS = 20;
 
 type PluginDraftCommand =
   | { type: 'reset-draft'; expected: StoredPluginDraft }
-  | { type: 'save-draft'; settings?: Record<string, string | boolean | number>; draft: PluginDraft; expected?: StoredPluginDraft }
+  | { type: 'save-draft'; store?: string; settings?: Record<string, string | boolean | number>; draft: PluginDraft; expected?: StoredPluginDraft }
   | { type: 'delete-draft'; expected: StoredPluginDraft };
 export type PluginDraftRequest = { channel: typeof PLUGIN_DRAFT_CHANNEL } & PluginDraftCommand;
 
@@ -65,6 +66,8 @@ export function parsePluginDraftRequest(value: unknown): PluginDraftCommand | nu
   if (type !== 'save-draft' || !isPluginDraft(draft) || (expected && expected.id !== draft.id)) return null;
   const { id, name, version, source, enabled, author, description, permissions, apiVersion } = draft;
   const settings = value.settings;
+  const store = value.store;
+  if (store !== undefined && store !== 'builtin' && !storeSource(store)) return null;
   if (settings !== undefined && (expected || !validSettings(settings))) return null;
   return {
     type,
@@ -72,6 +75,7 @@ export function parsePluginDraftRequest(value: unknown): PluginDraftCommand | nu
       ...(author ? { author } : {}), ...(description ? { description } : {}),
       ...(apiVersion ? { apiVersion } : {}), ...(permissions ? { permissions } : {}) },
     ...(settings ? { settings } : {}),
+    ...(store ? { store } : {}),
     expected,
   };
 }
@@ -176,7 +180,12 @@ export function createPluginDraftWriter(
         if (command.type === 'save-draft') {
           const initial = !expected && id === 'daily-goal' && command.draft.permissions?.includes('tool.daily-goal')
             ? await migrateDailyGoal(storage) : {};
-          await storage.set({ ...initial, [key]: { ...command.draft, revision: crypto.randomUUID() },
+          // A local edit detaches the copy from its catalog. Toggling it does not.
+          const unchanged = expected && exportPackage(expected) === exportPackage(command.draft);
+          const store = command.store ?? (unchanged && isStoredPluginDraft(current) ? current.store : undefined);
+          const registering = unchanged && command.store && !expected?.store && expected?.enabled === command.draft.enabled;
+          const revision = registering && expected?.revision ? expected.revision : crypto.randomUUID();
+          await storage.set({ ...initial, [key]: { ...command.draft, ...(store ? { store } : {}), revision },
             ...(command.settings ? { [PLUGIN_SETTINGS_PREFIX + id]: command.settings } : {}) });
         } else if (command.type === 'reset-draft') {
           if (id === 'daily-goal') await storage.remove(GOAL_PROGRESS_KEY);

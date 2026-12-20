@@ -4,6 +4,8 @@ import { messages } from '../../i18n/messages';
 import { pluginCopy } from '../../i18n/pluginCopy';
 import { storeCopy } from '../../i18n/storeCopy';
 import { sendRuntimeMessage } from '../browserReview';
+import { isNewerPackageVersion } from '../updateChecker';
+import { updateStorePlugins } from './pluginUpdates';
 import {
   storePackages, verifiedCatalog, verifiedPackage, type CatalogCategory, type CatalogEntry,
 } from './storePackages';
@@ -18,7 +20,7 @@ const STORE_CATEGORIES: Record<string, CatalogCategory> = {
   'mouse-control': 'player',
   'custom-hotkeys': 'player',
   'auto-slow-mo': 'player',
-  'review-timer': 'player',
+  'review-timer': 'stats',
   'sound-booster': 'audio',
   'sound-pack': 'audio',
   'custom-background': 'look',
@@ -51,7 +53,7 @@ export function PluginStore({ locale, installed, matches, install, manage }: {
   locale: Locale;
   installed: StoredPluginDraft[];
   matches: (item: PluginDraft) => boolean;
-  install: (item: PluginDraft, existing?: StoredPluginDraft) => void;
+  install: (item: PluginDraft, existing: StoredPluginDraft | undefined, store: string) => void;
   manage: (id: string) => void;
 }) {
   const t = { ...pluginCopy(locale), ...storeCopy(locale), stats: messages[locale].statistics };
@@ -73,7 +75,7 @@ export function PluginStore({ locale, installed, matches, install, manage }: {
   const [url, setUrl] = useState(catalog?.url ?? LOCAL_CATALOG);
   const [remote, setRemote] = useState<typeof catalog>(catalog);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState(false);
+  const [error, setError] = useState('');
 
   const list = (remote ? remote.entries : builtInEntries)
     .filter((entry) => {
@@ -82,7 +84,7 @@ export function PluginStore({ locale, installed, matches, install, manage }: {
         id: entry.id, name: entry.name, version: entry.version,
         author: entry.author, description: entry.description, source: '',
       };
-      const cat = entry.category ?? STORE_CATEGORIES[entry.id];
+      const cat = local ? STORE_CATEGORIES[entry.id] : entry.category;
       return matches(searchable) && (filter === 'all' || cat === filter);
     });
 
@@ -90,26 +92,29 @@ export function PluginStore({ locale, installed, matches, install, manage }: {
     if (busy) return;
     if (entry && !remote) {
       const local = items.find((p) => p.id === entry.id);
-      if (local) return install(local, existing);
+      if (local) return install(local, existing, 'builtin');
       return;
     }
     setBusy(true);
-    setError(false);
+    setError('');
     try {
       const address = entry ? remote!.url : url.trim();
-      if (!storeSource(address)) throw Error();
-      const text = await sendRuntimeMessage<string>({ channel: STORE_CHANNEL, url: address, ...(entry ? { id: entry.id } : {}) });
-      if (!text) throw Error();
+      if (!storeSource(address)) return setError(t.invalidStoreUrl);
+      const text = await sendRuntimeMessage<string | null>({ channel: STORE_CHANNEL, url: address, ...(entry ? { id: entry.id } : {}) });
+      if (text === undefined) return setError(t.storeDisconnected);
+      if (text === null) return setError(entry ? t.packageUnavailable : t.catalogUnavailable);
       if (entry) {
-        const pkg = await verifiedPackage(text, entry.id, entry.sha256);
-        const localized = !entry.external ? items.find((p) => p.id === entry.id && p.version === entry.version) : undefined;
-        install(locale === 'en' || !localized ? pkg : localized, existing);
+        const pkg = await verifiedPackage(text, entry.id, entry.sha256, locale);
+        if (pkg.version !== entry.version) throw Error();
+        install(pkg, existing, address);
       } else {
         catalog = { url: address, entries: verifiedCatalog(text, items) };
         setRemote(catalog);
         setFilter('all');
+        void updateStorePlugins(installed.filter(item => item.store === address), locale, async (url, id) =>
+          id ? sendRuntimeMessage<string>({ channel: STORE_CHANNEL, url, id }) : text);
       }
-    } catch { setError(true); }
+    } catch { setError(entry ? t.invalidPackage : t.invalidCatalog); }
     finally { setBusy(false); }
   }
 
@@ -118,14 +123,14 @@ export function PluginStore({ locale, installed, matches, install, manage }: {
       <summary>{remote ? t.connected : t.offline} · {t.link}</summary>
       <p className={styles.muted}>{t.private} <a href={STORE_REPO} target="_blank" rel="noopener noreferrer">GitHub ↗</a></p>
       <label className={styles.field}>{t.link}<input value={url} type="url" disabled={busy}
-        onInput={e => setUrl(e.currentTarget.value)} /></label>
+        onInput={e => { setUrl(e.currentTarget.value); setError(''); }} /></label>
       <div className={live.pluginActions}>
         <button type="button" className={styles.quiet} disabled={busy} onClick={() => void load()}>{t.connect}</button>
         {remote && <button type="button" className={styles.quiet} disabled={busy}
-          onClick={() => { catalog = undefined; setRemote(undefined); setError(false); }}>{t.offline}</button>}
+          onClick={() => { catalog = undefined; setRemote(undefined); setError(''); }}>{t.offline}</button>}
       </div>
     </details>
-    {error && <span role="alert" className={styles.error}>{t.failed}</span>}
+    {error && <span role="alert" className={styles.error}>{error}</span>}
     <div className={live.storeFilters}>
       {(['all','player','audio','look','stats'] as const).map(key =>
         <button type="button" key={key} aria-pressed={filter === key} onClick={() => setFilter(key)}>{t[key]}</button>)}
@@ -136,7 +141,7 @@ export function PluginStore({ locale, installed, matches, install, manage }: {
         const localized = !entry.external ? items.find((p) => p.id === entry.id && p.version === entry.version) : undefined;
         const display = localized ?? entry;
         const existing = installed.find((p) => p.id === entry.id);
-        const canUpdate = Boolean(existing && existing.version !== entry.version);
+        const canUpdate = Boolean(existing && isNewerPackageVersion(existing.version, entry.version));
         const icon = entry.icon ?? STORE_ICONS[entry.id] ?? '🧩';
         return <li key={entry.id}>
           <div className={live.storeIcon} aria-hidden="true">{icon}</div>

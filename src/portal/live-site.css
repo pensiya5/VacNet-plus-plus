@@ -184,8 +184,7 @@ vacnet-live-presets { display: none; }
 }
 [data-vacnet-review] .verdicts-container { accent-color: var(--vacnet-live-accent); }
 /* Keep the answers next to the instructions even when the video is much taller. */
-[data-vacnet-review]:not([data-vacnet-tools-open], [data-vacnet-presets-on]) > .verdict-column[data-vacnet-format],
-[data-vacnet-review][data-vacnet-streaming]:not([data-vacnet-tools-open]) > .verdict-column[data-vacnet-format] {
+[data-vacnet-review]:not([data-vacnet-tools-open], [data-vacnet-presets-on]) > .verdict-column[data-vacnet-format] {
   align-self: flex-start;
   height: fit-content;
   justify-content: flex-start;
@@ -201,14 +200,7 @@ vacnet-live-presets { display: none; }
   justify-content: flex-end;
 }
 [data-vacnet-review] .submitbuttons .backbutton { margin-inline-end: 4px; }
-[data-vacnet-review]:not([data-vacnet-streaming]) .submitbuttons:has(button:not([hidden])) { margin-bottom: var(--review-space); }
-/* Streamer mode keeps header controls in place but frees the space below the verdict. */
-body:has([data-vacnet-streaming]) :is(#detailsModalContent, .PageHeader .right p, .panel-clipcount, .PageHeader .ClipCount) {
-  visibility: hidden !important;
-}
-body:has([data-vacnet-streaming]) .PageHeader .right p a[href*="/oauth/logout"] { visibility: visible !important; }
-[data-vacnet-review][data-vacnet-streaming] :is(.vacnet-clip-details, .vacnet-reviewed-total) { display: none; }
-[data-vacnet-review][data-vacnet-streaming] .submitbuttons:not(:has(button:not([hidden]))) { margin-top: 0; }
+[data-vacnet-review] .submitbuttons:has(button:not([hidden])) { margin-bottom: var(--review-space); }
 [data-vacnet-review] .submitbuttons :is(.backbutton, .submitverdictbutton) {
   box-sizing: border-box;
   width: auto;

@@ -1,13 +1,18 @@
 import { isGoal } from '../../domain/dailyGoal';
+import { PLAYBACK_RATES } from '../../player/playerState';
 import { localDay, type HistoryRecord } from '../../domain/history';
 import { browser } from 'wxt/browser';
+import type { Locale } from '../../i18n/messages';
+import { connectFirefoxSandbox } from './firefoxSandbox';
+import { updateStorePlugins } from './pluginUpdates';
 import { isPublishedMatchId, isPublishedTaskId, REVIEW_VERDICT_GROUPS, type TaskFormat } from '../../domain/task';
 import { matchesVerdictGroups, VERDICT_IDS, type VerdictAnswer, type VerdictId } from '../../domain/verdict';
 import { formatClipTimestamp, isValidClipTimestamp } from '../../domain/webmMetadata';
 import { isExtensionContextValid, listenStorageChanges, sendRuntimeMessage } from '../browserReview';
-import { displayMediaUrl, MATCH_ID_LABELS, nativeVerdictFields, readPublishedDetails, resolveClipEventTime, TASK_ID_LABELS, type NativeReview, type PluginPlayerCommand } from '../nativeReview';
+import { displayMediaUrl, isCurrentNativeReview, MATCH_ID_LABELS, nativeVerdictFields, parsePublishedClipRange, readPublishedDetails, readScriptClipRange, resolveClipEventTime, TASK_ID_LABELS, type NativeReview, type PluginPlayerCommand } from '../nativeReview';
 import { isStoredPluginDraft, PLUGIN_DRAFT_PREFIX, PLUGIN_SETTINGS_PREFIX, type StoredPluginDraft } from './pluginDrafts';
 import { startTool } from './reviewTools';
+import { temporarySpeed } from './temporarySpeed';
 import { toolIds } from './pluginPermissions';
 import { createPluginPlayer, type PlayerExtras } from './pluginPlayer';
 import { allowedEvent, type Permission } from './pluginPermissions';
@@ -28,17 +33,20 @@ export interface PluginRuntimeSnapshot {
   logs: readonly PluginLog[];
   statuses: Record<string, PluginRuntimeStatus>;
   metricsCards: readonly PluginCard[];
+  statisticsCards: readonly PluginCard[];
   reviewCards: readonly PluginCard[];
   settingSchemas: Record<string, readonly PluginSettingField[]>;
   settingValues: Record<string, Record<string, PluginSettingValue>>;
 }
 
 interface HostBridge {
+  locale: Locale;
   review: NativeReview;
   blocked: () => boolean;
   onStream: (value: boolean) => void;
   silent: string;
   duplicate: string;
+  goalPlacement: PluginSettingField;
   getWatch: () => { watchSeconds: number; sessionSeconds: number };
   getHistory: () => readonly HistoryRecord[];
   getPlayerUiState: () => { zoom: 1 | 2; fullscreen: boolean };
@@ -111,7 +119,7 @@ const CARD_TONES = new Set<PluginCardTone>(['info', 'warn', 'danger', 'success']
 
 function sanitizeCard(pluginId: string, pluginName: string, raw: unknown): PluginCard | null {
   if (!isObject(raw)) return null;
-  const slot: 'metrics' | 'review' = raw.slot === 'review' ? 'review' : 'metrics';
+  const slot = raw.slot === 'review' || raw.slot === 'statistics' ? raw.slot : 'metrics';
   const tone = typeof raw.tone === 'string' && CARD_TONES.has(raw.tone as PluginCardTone)
     ? raw.tone as PluginCardTone : undefined;
   const title = typeof raw.title === 'string' && raw.title.trim() ? raw.title.trim().slice(0, 120) : pluginName;
@@ -383,6 +391,9 @@ export function buildClipEventPayload(
   const validWebmTs = isValidClipTimestamp(webmTimestamp) ? Math.floor(webmTimestamp) : undefined;
   const clipDate = formatClipTimestamp(validWebmTs) ?? publishedClipDate;
   const matchTimestamp = validWebmTs ?? parsePublishedClipTimestamp(pick(['match timestamp', 'время матча']) ?? publishedClipDate);
+  const clipRange = parsePublishedClipRange(map)
+    ?? readScriptClipRange(doc)
+    ?? (duration !== undefined ? { start: 0, end: duration } : undefined);
   return {
     clip: {
       taskId: publishedTaskId ?? taskFingerprint,
@@ -391,7 +402,7 @@ export function buildClipEventPayload(
       videoId: publishedVideoId ?? videoId,
       ...(matchId ? { matchId } : {}),
       ...(matchTimestamp !== undefined ? { matchTimestamp } : {}),
-      ...(duration !== undefined ? { range: { start: 0, end: duration } } : {}),
+      ...(clipRange ? { range: clipRange } : {}),
       ...(eventSeconds !== undefined ? { eventTime: eventSeconds } : {}),
       ...(format ? { reviewType: format } : {}),
       ...(clipCount !== undefined ? { clipCount } : {}),
@@ -409,7 +420,8 @@ const failures = new Map<string, { revision?: string; count: number }>();
 const autoDisabledErrors = new Map<string, { revision?: string; error: string }>();
 interface Instance {
   draft: StoredPluginDraft;
-  host: HTMLElement;
+  legacySpeed?: number;
+  dispose?: () => void;
   port?: MessagePort;
   ready: boolean;
   timeout: number;
@@ -419,6 +431,7 @@ interface Instance {
 export function createPluginHost(bridge: HostBridge) {
   let disposed = false;
   const instances = new Map<string, Instance>();
+  const setTemporarySpeed = temporarySpeed(bridge.review.video);
   let generation = 0;
   let logs: PluginLog[] = [];
   let hotkeys: PlayerExtras['hotkeys'];
@@ -450,6 +463,7 @@ export function createPluginHost(bridge: HostBridge) {
       logs,
       statuses: { ...statuses },
       metricsCards: allCards.filter((card) => card.slot === 'metrics'),
+      statisticsCards: allCards.filter((card) => card.slot === 'statistics'),
       reviewCards: allCards.filter((card) => card.slot === 'review'),
       settingSchemas: { ...settingSchemas },
       settingValues: { ...settingValues },
@@ -458,6 +472,7 @@ export function createPluginHost(bridge: HostBridge) {
 
   function clearPluginArtifacts(pluginId: string) {
     cards.delete(`${pluginId}:metrics`);
+    cards.delete(`${pluginId}:statistics`);
     cards.delete(`${pluginId}:review`);
     delete settingSchemas[pluginId];
     delete settingValues[pluginId];
@@ -481,10 +496,12 @@ export function createPluginHost(bridge: HostBridge) {
     if (!instance) return;
     instances.delete(id);
     window.clearTimeout(instance.timeout);
+    setTemporarySpeed(id, null);
     instance.tool?.stop();
     instance.tool = undefined;
     instance.port?.close();
-    instance.host.remove();
+    instance.dispose?.();
+    instance.dispose = undefined;
     clearPluginArtifacts(id);
     player.remove(id);
   }
@@ -602,6 +619,7 @@ export function createPluginHost(bridge: HostBridge) {
         requireGrant(`tool.${id}`);
         instance.tool = startTool(id, {
           review: bridge.review, command: bridge.runPlayerCommand,
+          temporarySpeed: rate => setTemporarySpeed(id, rate),
           settings: () => settingValues[id] ?? {}, blocked: bridge.blocked, stream: bridge.onStream,
           hotkeys: map => { hotkeys = map; publish(); },
           silent: () => { log(id, bridge.silent, true); bridge.notify(bridge.silent); },
@@ -629,6 +647,13 @@ export function createPluginHost(bridge: HostBridge) {
         requireApi2();
         requireGrant('player.read');
         return player.state();
+      case 'temporary-speed': {
+        requireApi2();
+        requireGrant('player.control');
+        const { rate } = message;
+        if (rate !== null && rate !== 0.1 && rate !== 0.5) return false;
+        return isCurrentNativeReview(bridge.review) && setTemporarySpeed(pluginId, rate);
+      }
       case 'get-loop':
         requireApi2();
         requireGrant('player.read');
@@ -716,6 +741,14 @@ export function createPluginHost(bridge: HostBridge) {
       case 'settings-define': {
         const parsed = sanitizeSettingSchema(message.schema);
         if (!parsed) throw new Error('Invalid settings schema');
+        // Saved copies may omit placement or define the old default. Stored choices win on merge.
+        if (pluginId === 'daily-goal' && permissions?.includes('tool.daily-goal')) {
+          const [target, placement] = parsed;
+          if (parsed.length <= 2 && target?.key === 'target' && target.type === 'number'
+            && (!placement || (placement.key === bridge.goalPlacement.key && placement.type === 'toggle'))) {
+            parsed[1] = bridge.goalPlacement;
+          }
+        }
         settingSchemas[pluginId] = parsed;
         const res = await browser.runtime.sendMessage({ channel: PLUGIN_RUNTIME_CHANNEL, type: 'plugin-settings-get', pluginId });
         if (instances.get(pluginId) !== instance) return;
@@ -755,6 +788,19 @@ export function createPluginHost(bridge: HostBridge) {
         requireGrant('player.control');
         const command = parsePluginPlayerCommand(message.command);
         if (!command) throw new Error('Invalid player command');
+        // Auto Slow-Mo 1.0 uses setSpeed in pairs. Never persist its temporary rate.
+        if (pluginId === 'auto-slow-mo' && instance.draft.version === '1.0.0' && command.type === 'set-speed') {
+          if (!PLAYBACK_RATES.includes(command.rate) || !isCurrentNativeReview(bridge.review)) return false;
+          if (instance.legacySpeed !== undefined) {
+            if (command.rate !== instance.legacySpeed) return false;
+            instance.legacySpeed = undefined;
+            return setTemporarySpeed(pluginId, null);
+          }
+          const previous = bridge.review.video.playbackRate;
+          if (!setTemporarySpeed(pluginId, command.rate)) return false;
+          instance.legacySpeed = previous;
+          return true;
+        }
         return bridge.runPlayerCommand(command);
       }
       case 'review-command': {
@@ -832,7 +878,7 @@ export function createPluginHost(bridge: HostBridge) {
         break;
       }
       case 'clear-card': {
-        const slot = data.slot === 'review' ? 'review' : 'metrics';
+        const slot = data.slot === 'review' || data.slot === 'statistics' ? data.slot : 'metrics';
         if (cards.delete(`${pluginId}:${slot}`)) emitSnapshot();
         break;
       }
@@ -864,7 +910,17 @@ export function createPluginHost(bridge: HostBridge) {
   }
 
   function mount(draft: StoredPluginDraft) {
-    if (disposed || import.meta.env.FIREFOX || !isExtensionContextValid()) return;
+    if (disposed || !isExtensionContextValid()) return;
+    const instance: Instance = { draft, ready: false, timeout: 0 };
+    instances.set(draft.id, instance);
+    instance.timeout = window.setTimeout(() => fail(instance, 'Startup timeout'), 310000);
+    if (import.meta.env.FIREFOX) {
+      const channel = new MessageChannel();
+      instance.port = channel.port1;
+      channel.port1.onmessage = event => handleSandboxMessage(instance, event.data);
+      instance.dispose = connectFirefoxSandbox(channel.port2, error => fail(instance, error));
+      return;
+    }
     const doc = bridge.review.layout.ownerDocument;
     const host = doc.createElement('div');
     host.hidden = true;
@@ -872,9 +928,7 @@ export function createPluginHost(bridge: HostBridge) {
     const iframe = doc.createElement('iframe');
     iframe.title = 'VacNet++ Plugin Sandbox';
     iframe.src = browser.runtime.getURL(SANDBOX_PATH as never);
-    const instance: Instance = { draft, host, ready: false, timeout: 0 };
-    instances.set(draft.id, instance);
-    instance.timeout = window.setTimeout(() => fail(instance, 'Startup timeout'), 310000);
+    instance.dispose = () => host.remove();
     iframe.addEventListener('load', () => {
       if (instances.get(draft.id) !== instance) return;
       if (instance.port) return fail(instance, 'Sandbox navigated');
@@ -900,11 +954,12 @@ export function createPluginHost(bridge: HostBridge) {
     for (const id of instances.keys()) deliver(id, event, payload);
   }
 
-  async function reload() {
+  async function reload(checkUpdates = false) {
     const seq = ++generation;
     try {
       const drafts = await readPluginDrafts();
       if (disposed || seq !== generation) return;
+      if (checkUpdates) void updateStorePlugins(drafts, bridge.locale);
       for (const [id, instance] of instances) {
         const next = drafts.find(item => item.id === id);
         if (!next?.permissions || next.enabled === false || next.revision !== instance.draft.revision) {
@@ -940,48 +995,45 @@ export function createPluginHost(bridge: HostBridge) {
     }
   }
 
-  const stopListening = !import.meta.env.FIREFOX
-    ? listenStorageChanges((changes, area) => {
-      if (area !== 'local') return;
-      const keys = Object.keys(changes);
-      if (keys.some((key) => key.startsWith(PLUGIN_DRAFT_PREFIX))) {
-        void reload();
-        return;
-      }
-      for (const key of keys) {
-        if (!key.startsWith(PLUGIN_SETTINGS_PREFIX)) continue;
-        const pluginId = key.slice(PLUGIN_SETTINGS_PREFIX.length);
-        const nextRaw = changes[key]?.newValue;
-        if (!isObject(nextRaw)) {
-          const schema = settingSchemas[pluginId];
-          if (schema) {
-            const defaults = mergeSettingValues(schema, {});
-            settingValues[pluginId] = defaults;
-            instances.get(pluginId)?.tool?.update();
-            emitSnapshot();
-            deliver(pluginId, 'settings-changed', { pluginId, values: { ...defaults } });
-          } else if (settingValues[pluginId]) {
-            delete settingValues[pluginId];
-            emitSnapshot();
-          }
-          continue;
-        }
+  const stopListening = listenStorageChanges((changes, area) => {
+    if (area !== 'local') return;
+    const keys = Object.keys(changes);
+    if (keys.some((key) => key.startsWith(PLUGIN_DRAFT_PREFIX))) {
+      void reload();
+      return;
+    }
+    for (const key of keys) {
+      if (!key.startsWith(PLUGIN_SETTINGS_PREFIX)) continue;
+      const pluginId = key.slice(PLUGIN_SETTINGS_PREFIX.length);
+      const nextRaw = changes[key]?.newValue;
+      if (!isObject(nextRaw)) {
         const schema = settingSchemas[pluginId];
-        if (!schema) continue;
-        const merged = mergeSettingValues(schema, nextRaw);
-        const prev = settingValues[pluginId];
-        if (!prev || JSON.stringify(prev) !== JSON.stringify(merged)) {
-          settingValues[pluginId] = merged;
+        if (schema) {
+          const defaults = mergeSettingValues(schema, {});
+          settingValues[pluginId] = defaults;
           instances.get(pluginId)?.tool?.update();
           emitSnapshot();
-          deliver(pluginId, 'settings-changed', { pluginId, values: { ...merged } });
+          deliver(pluginId, 'settings-changed', { pluginId, values: { ...defaults } });
+        } else if (settingValues[pluginId]) {
+          delete settingValues[pluginId];
+          emitSnapshot();
         }
+        continue;
       }
-    })
-    : () => {};
-  if (!import.meta.env.FIREFOX) {
-    void reload();
-  }
+      const schema = settingSchemas[pluginId];
+      if (!schema) continue;
+      const merged = mergeSettingValues(schema, nextRaw);
+      const prev = settingValues[pluginId];
+      if (!prev || JSON.stringify(prev) !== JSON.stringify(merged)) {
+        settingValues[pluginId] = merged;
+        instances.get(pluginId)?.tool?.update();
+        emitSnapshot();
+        deliver(pluginId, 'settings-changed', { pluginId, values: { ...merged } });
+      }
+    }
+  });
+  const updateTimer = window.setInterval(() => void reload(true), 3600000);
+  void reload(true);
 
   return {
     emitEvent,
@@ -1039,6 +1091,7 @@ export function createPluginHost(bridge: HostBridge) {
     },
     destroy() {
       disposed = true;
+      window.clearInterval(updateTimer);
       stopListening();
       for (const id of instances.keys()) unmount(id);
       player.destroy();

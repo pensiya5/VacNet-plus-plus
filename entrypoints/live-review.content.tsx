@@ -128,8 +128,7 @@ export default defineContentScript({
 
       (document.head ?? document.documentElement).append(style);
 
-      const surfaces = [toolbar, footer, presets, right, controls, trigger, repeatCard, verdictGlass];
-      if (!import.meta.env.FIREFOX) surfaces.push(reviewCards);
+      const surfaces = [toolbar, footer, presets, right, controls, trigger, repeatCard, verdictGlass, reviewCards];
       for (const host of review.verdictColumn.querySelectorAll(':scope > vacnet-live-verdict-glass')) {
         if (!host.shadowRoot) host.remove();
       }
@@ -173,7 +172,7 @@ export default defineContentScript({
         {createPortal(<LiveReviewTools pluginExtras={pluginExtras} review={review} liveState={liveState} watchSession={watchSession}
           toolbar={toolbar.uiContainer} toolbarHost={toolbar.shadowHost} footer={footer.uiContainer}
           overlay={reviewOverlayRoot} verdictGlass={verdictGlass.uiContainer} presetColumn={presets.uiContainer}
-          reviewCards={!import.meta.env.FIREFOX ? reviewCards.uiContainer : undefined}
+          reviewCards={reviewCards.uiContainer}
           repeatCard={repeatCard.uiContainer} runPlayerCommand={runCommand} getPlayerUiState={getPlayerUiState}
           onPanelChange={onPanelChange} welcome={welcome} />, right.uiContainer)}
       </>} />, appearanceRoot);

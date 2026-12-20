@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { browser } from 'wxt/browser';
-import { dailyProgress, DEFAULT_GOAL, GOAL_PROGRESS_KEY, isGoal, type GoalStreak } from '../../domain/dailyGoal';
+import { dailyProgress, GOAL_PROGRESS_KEY, type GoalStreak } from '../../domain/dailyGoal';
 import { localDay } from '../../domain/history';
 import { storeCopy } from '../../i18n/storeCopy';
 import type { Locale } from '../../i18n/messages';
@@ -76,14 +76,11 @@ export function useGoal(state: StorageState | undefined, locale: Locale, push: (
   return progress;
 }
 
-export function DailyGoal({ progress, locale, onSave }: {
-  progress: ReturnType<typeof dailyProgress>; locale: Locale; onSave: (value: number) => void;
+export function DailyGoal({ progress, locale, compact }: {
+  progress: ReturnType<typeof dailyProgress>; locale: Locale; compact?: boolean;
 }) {
   const { done, days, count, target } = progress;
-  const [value, setValue] = useState(String(target));
-  useEffect(() => setValue(String(target)), [target]);
   const t = storeCopy(locale);
-  const number = Number(value);
   return <section className={live.goal} data-done={done}>
     <div className={live.goalLine}>
       <span className={live.goalFire} aria-hidden="true">🔥</span>
@@ -91,11 +88,6 @@ export function DailyGoal({ progress, locale, onSave }: {
       <strong>{count} / {target}</strong>
     </div>
     <progress aria-label={t.goal} max={target} value={Math.min(count, target)} />
-    <form onSubmit={event => { event.preventDefault(); if (isGoal(number)) onSave(number); }}>
-      <label>{t.clips}<input type="number" min="1" max="500" step="1" required placeholder={String(DEFAULT_GOAL)}
-        value={value} onInput={event => setValue(event.currentTarget.value)} /></label>
-      <button className={styles.primary} disabled={!isGoal(number) || number === target}>{t.apply}</button>
-    </form>
-    <p className={styles.muted + ' ' + live.sectionHint}>{t.dailyInfo}</p>
+    {!compact && <p className={styles.muted + ' ' + live.sectionHint}>{t.dailyInfo}</p>}
   </section>;
 }

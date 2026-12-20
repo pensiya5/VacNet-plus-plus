@@ -1,6 +1,7 @@
 import { useMemo, useEffect, useRef, useState } from 'preact/hooks';
 import { browser } from 'wxt/browser';
 import { pluginCopy } from '../../i18n/pluginCopy';
+import { legacyGoalDescriptions, storeCopy } from '../../i18n/storeCopy';
 import { PluginStore } from './PluginStore';
 import { ToolAsset } from './toolAssets';
 import { pluginLibrary } from './pluginLibrary';
@@ -198,7 +199,7 @@ export function LivePluginDrafts({
   onUpdateSetting?: (pluginId: string, key: string, value: PluginSettingValue) => Promise<boolean>;
 }) {
   const ui = pluginCopy(locale);
-  const library = useMemo(() => import.meta.env.FIREFOX ? [] : pluginLibrary(locale), [locale]);
+  const library = useMemo(() => pluginLibrary(locale), [locale]);
   const [tab, setTab] = useState<'installed' | 'store' | 'logs'>('installed');
   const [query, setQuery] = useState('');
   const [onlyErrors, setOnlyErrors] = useState(false);
@@ -211,8 +212,15 @@ export function LivePluginDrafts({
   const [inspect, setInspect] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const [installing, setInstalling] = useState(false);
+  const [storeInstall, setStoreInstall] = useState<{ store: string; item: PluginDraft }>();
   const t = messages[locale];
   const copy = liveCopy[locale];
+  const store = storeCopy(locale);
+  const choiceLabels: Record<string, string> = {
+    seek: store.seek, speed: store.speed, stepFrame: store.stepFrame, off: store.off,
+    play: store.play, event: store.event, zoom: store.zoom, cover: store.cover, contain: store.contain,
+    metrics: copy.metrics, review: copy.verdict, statistics: t.statistics,
+  };
   const [drafts, setDrafts] = useState<StoredPluginDraft[]>([]);
   const [draft, setDraft] = useState<PluginDraft>();
   const [editing, setEditing] = useState<StoredPluginDraft>();
@@ -222,7 +230,6 @@ export function LivePluginDrafts({
   const fileInput = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    if (import.meta.env.FIREFOX) return;
     let active = true;
     let revision = 0;
     function refresh() {
@@ -248,6 +255,7 @@ export function LivePluginDrafts({
     setImportedSettings(undefined);
     setWithSettings(false);
     setInstalling(false);
+    setStoreInstall(undefined);
     setInspect(false);
     setReset(undefined);
     setManage(undefined);
@@ -301,6 +309,7 @@ export function LivePluginDrafts({
       return;
     }
     await writeDraft({ channel: PLUGIN_DRAFT_CHANNEL, type: 'save-draft', draft: next, expected: editing,
+      ...(storeInstall && exportPackage(storeInstall.item) === exportPackage(next) ? { store: storeInstall.store } : {}),
       ...(withSettings && importedSettings ? { settings: importedSettings } : {}) });
   }
 
@@ -343,8 +352,6 @@ export function LivePluginDrafts({
     if (scroller) scroller.scrollTop = 0;
   }, [tab, Boolean(draft)]);
 
-  if (import.meta.env.FIREFOX) return <p className={styles.muted}>{copy.pluginFirefox}</p>;
-
   const matches = (item: PluginDraft) =>
     [item.id, item.name, item.author, item.description].join(' ').toLowerCase().includes(query.trim().toLowerCase());
   const filtered = drafts.filter(matches);
@@ -377,6 +384,7 @@ export function LivePluginDrafts({
         <strong>{draft.name} · v{draft.version}</strong>
         <small>{draft.author && draft.author + ' · '}{draft.id} · API {draft.apiVersion}</small>
         <span>{draft.description}</span>
+        {storeInstall && <small>{ui.autoUpdates}</small>}
         <strong>{ui.rights}</strong>
         <ul>{draft.permissions?.map(key => <li key={key}>{ui[key]}</li>)}</ul>
         <button type="button" className={action} onClick={() => setInspect(true)}>{copy.edit} · {copy.pluginSource}</button>
@@ -455,7 +463,11 @@ export function LivePluginDrafts({
           <code className={entry.error ? styles.error : styles.muted}>{entry.text}</code></li>)}</ol>
     </> : tab === 'store' ? <PluginStore locale={locale} installed={drafts} matches={matches}
       manage={id => { setManage(id); setWithSettings(false); setTab('installed'); setQuery(id); }}
-      install={(item, existing) => { open(item, existing); setInstalling(true); }} /> : <>
+      install={(item, existing, store) => {
+        open({ ...item, enabled: existing?.enabled ?? true }, existing);
+        setStoreInstall({ store, item });
+        setInstalling(true);
+      }} /> : <>
       <small className={styles.muted}>{ui.installed} · {drafts.length} / {MAX_PLUGINS}</small>
       <div className={live.pluginActions}>
         <button type="button" className={styles.primary + ' ' + live.pluginActionPrimary} disabled={busy}
@@ -504,7 +516,10 @@ export function LivePluginDrafts({
                 {ui.more}
               </button>
             </div>
-            {item.description && <span className={styles.muted}>{item.description}</span>}
+            {item.description && <span className={styles.muted}>
+              {item.id === 'daily-goal' && legacyGoalDescriptions.includes(item.description)
+                ? ui['tool.daily-goal'] : item.description}
+            </span>}
             {manage === item.id && <div className={live.pluginSettings}>
               <strong>{ui.rights}</strong>
               <small>{item.permissions?.map(key => ui[key]).join(' · ') || '—'}</small>
@@ -540,7 +555,7 @@ export function LivePluginDrafts({
                 {schema.map((field) => {
                   if (field.type === 'asset') {
                     return <ToolAsset key={field.key} id={item.id} assetKey={field.key}
-                      accept={field.accept} label={field.label} locale={locale} preview={onPreviewSound} />;
+                      accept={field.accept} label={field.label} locale={locale} preview={onPreviewSound} values={values} />;
                   }
                   const val = values[field.key] ?? field.default;
                   if (field.type === 'toggle') {
@@ -553,7 +568,10 @@ export function LivePluginDrafts({
                   if (field.type === 'choice') {
                     return <label key={field.key} className={styles.field}>{field.label}
                       <select value={String(val)} onChange={(event) => void onUpdateSetting?.(item.id, field.key, event.currentTarget.value)}>
-                        {field.options.map((opt) => <option key={opt} value={opt}>{opt}</option>)}
+                        {field.options.map((opt) => <option key={opt} value={opt}>
+                          {['mouse-control', 'custom-background', 'session-insights'].includes(item.id)
+                            && Object.hasOwn(choiceLabels, opt) ? choiceLabels[opt] : opt}
+                        </option>)}
                       </select>
                     </label>;
                   }

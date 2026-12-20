@@ -2,7 +2,7 @@ import { expect, it, vi } from 'vitest';
 import {
   applyNativePreset, displayMediaUrl, findNativeReview, formatDecisionTime, isPlaybackLocked, keepNativeVerdictsUnlocked,
   keepNativeWatchedFull, localizeNativeReview, markerTime, mediaIdentity, nativeVerdictFields, observeWatchTime,
-  readClipShareUrl, readPublishedDetails, selectedNativeVerdict,
+  readClipShareUrl, readPublishedDetails, readScriptClipRange, selectedNativeVerdict,
 } from '../../../src/portal/nativeReview';
 import { parseLiveRequest } from '../../../src/portal/reviewProtocol';
 import { isLiveReviewUrl, isPortalPageUrl } from '../../../src/portal/liveScope';
@@ -349,4 +349,41 @@ it('keeps the native watched bar full until the review is torn down', async () =
     controller.abort();
     frame.remove();
   }
+});
+
+it('reads clip segment ranges from data attributes and Video.js inline scripts while ignoring non-videojs scripts', () => {
+  const doc = document.implementation.createHTMLDocument();
+  const script = doc.createElement('script');
+  script.textContent = 'const startTime = 12.5; // clip start\nconst endTime = startTime + 15; /* duration */\nvideojs("video");';
+  doc.body.append(script);
+  expect(readScriptClipRange(doc)).toEqual({ start: 12.5, end: 27.5 });
+
+  script.textContent = 'var startTime = 4, endTime = 19.25;\nvideojs(\'video\');';
+  expect(readScriptClipRange(doc)).toEqual({ start: 4, end: 19.25 });
+
+  script.textContent = 'let startTime = 3; let endTime = startTime + 2;';
+  expect(readScriptClipRange(doc)).toBeUndefined();
+
+  script.textContent = 'const startTime = 10; const endTime = 10; videojs("video");';
+  expect(readScriptClipRange(doc)).toBeUndefined();
+
+  script.textContent = 'const startTime = -2; const endTime = 8; videojs("video");';
+  expect(readScriptClipRange(doc)).toBeUndefined();
+
+  script.textContent = 'const startTime = 10; const endTime = startTime - 12; videojs("video");';
+  expect(readScriptClipRange(doc)).toBeUndefined();
+
+  script.textContent = 'const startTime = 5; const endTime = 20; videojs("video");';
+  const el = doc.createElement('div');
+  el.dataset.startTime = '2.5';
+  el.dataset.endTime = '9';
+  doc.body.append(el);
+  expect(readScriptClipRange(doc)).toEqual({ start: 2.5, end: 9 });
+
+  el.dataset.endTime = '';
+  expect(readScriptClipRange(doc)).toEqual({ start: 5, end: 20 });
+
+  el.dataset.startTime = '10';
+  el.dataset.endTime = '4';
+  expect(readScriptClipRange(doc)).toEqual({ start: 5, end: 20 });
 });

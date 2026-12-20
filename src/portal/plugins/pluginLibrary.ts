@@ -4,62 +4,34 @@ import { pluginCopy } from '../../i18n/pluginCopy';
 import type { PluginDraft } from './pluginDrafts';
 import type { Permission } from './pluginPermissions';
 
-const timer = String.raw`await vacnet.settings.define([{ key: 'active', type: 'toggle', label: t.active, default: true }]);
-let { active } = await vacnet.settings.get();
-const old = await vacnet.storage.get();
-const stats = old.stats ?? { count: old.count || 0, total: old.totalSeconds || 0, ids: [], best: null };
-let task;
-let started = Date.now();
-let panelOpen = false;
-let isPlaying = false;
-let intervalId = null;
-async function elapsed() {
-  return active ? (await vacnet.player.getState()).watchSeconds : (Date.now() - started) / 1000;
-}
-const fmt = value => value == null ? '–' : value.toFixed(1) + ' ' + t.sec;
+const timer = String.raw`const hour = 3600000;
+const seconds = new Intl.NumberFormat(t.locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+let interval;
 async function draw() {
-  vacnet.ui.setCard({ slot: 'metrics', text: [
-    t.current + ': ' + fmt(await elapsed()),
-    t.average + ': ' + fmt(stats.count ? stats.total / stats.count : null),
-    t.best + ': ' + fmt(stats.best),
-    t.tasks + ': ' + stats.count,
-  ].join('\n') });
-}
-function syncPolling() {
-  const shouldPoll = panelOpen && (!active || isPlaying);
-  if (shouldPoll && intervalId == null) intervalId = setInterval(() => { void draw(); }, 500);
-  if (!shouldPoll && intervalId != null) { clearInterval(intervalId); intervalId = null; }
+  const [player, data] = await Promise.all([vacnet.player.getState(), vacnet.storage.get()]);
+  const now = Date.now();
+  const count = (data.reviews ?? []).filter(([, time]) => time > now - hour && time <= now).length;
+  vacnet.ui.setCard({ slot: 'statistics', rows: [
+    { label: t.current, value: seconds.format(player.watchSeconds) + ' ' + t.sec },
+    { label: t.hour, value: String(count) },
+  ] });
 }
 vacnet.on('panel-changed', ({ panel }) => {
-  panelOpen = panel === 'metrics';
-  syncPolling();
-  if (panelOpen) void draw();
+  clearInterval(interval);
+  if (panel === 'statistics') {
+    void draw();
+    interval = setInterval(draw, 1000);
+  }
 });
-vacnet.on('player-playing', () => { isPlaying = true; syncPolling(); });
-vacnet.on('player-paused', () => { isPlaying = false; syncPolling(); if (panelOpen) void draw(); });
-vacnet.on('player-ended', () => { isPlaying = false; syncPolling(); if (panelOpen) void draw(); });
-vacnet.on('clip-loaded', ({ clip }) => {
-  if (task !== clip.taskId) started = Date.now();
-  task = clip.taskId;
-  if (panelOpen) void draw();
-});
-vacnet.on('settings-changed', ({ values }) => { active = values.active; syncPolling(); if (panelOpen) void draw(); });
-vacnet.on('verdict-submitted', async ({ clip }) => {
+vacnet.on('verdict-submitted', async ({ clip, badClip }) => {
   const id = clip?.taskId;
-  if (!id || stats.ids.includes(id)) return;
-  stats.ids = [...stats.ids.slice(-399), id];
-  const seconds = await elapsed();
-  stats.count++;
-  stats.total += seconds;
-  stats.best = Math.min(stats.best ?? seconds, seconds);
-  await vacnet.storage.set('stats', stats);
-  if (panelOpen) await draw();
+  if (!id || badClip) return;
+  const data = await vacnet.storage.get();
+  const now = Date.now();
+  const recent = (data.reviews ?? []).filter(([key, time]) => key !== id && time > now - hour);
+  await vacnet.storage.set('reviews', [...recent.slice(-999), [id, now]]);
 });
-const initial = await vacnet.player.getState();
-isPlaying = !initial.paused && !initial.ended;
-syncPolling();
-await draw();
-return () => { if (intervalId != null) clearInterval(intervalId); };`;
+return () => clearInterval(interval);`;
 
 const filters = String.raw`await vacnet.settings.define(['brightness','contrast','saturation'].map(key =>
   ({ key, type: 'range', label: t[key], default: 100, min: 0, max: 200, step: 5, unit: '%' })));
@@ -72,7 +44,7 @@ apply(await vacnet.settings.get());`;
 
 const autoSlowMo = String.raw`await vacnet.settings.define([
   { key: 'enabled', type: 'toggle', label: t.enable, default: true },
-  { key: 'slowRate', type: 'choice', label: t.rate, options: ['0.1', '0.5'], default: '0.5' },
+  { key: 'slow-rate', type: 'choice', label: t.rate, options: ['0.1', '0.5'], default: '0.5' },
   { key: 'before', type: 'range', label: t.before, default: 1.5, min: 0.5, max: 5, step: 0.5, unit: 's' },
   { key: 'after', type: 'range', label: t.after, default: 1.5, min: 0.5, max: 5, step: 0.5, unit: 's' },
 ]);
@@ -80,170 +52,191 @@ let settings = await vacnet.settings.get();
 let eventTime = null;
 let duration = 0;
 let active = Boolean(settings.enabled);
-let slowed = false;
-let previousRate = 1;
+let applied = false;
+let overridden = false;
 let looping = false;
+let task;
+let pending = Promise.resolve();
+
+function listen(event, action) {
+  vacnet.on(event, payload => {
+    pending = pending.then(() => action(payload));
+    return pending;
+  });
+}
+
+function bounds() {
+  if (eventTime == null || !duration || eventTime > duration) return null;
+  return [Math.max(0, eventTime - settings.before), Math.min(duration, eventTime + settings.after)];
+}
 
 async function syncUi() {
   const buttons = [{ key: 'toggle', label: t.btn, active, title: t.name }];
-  if (eventTime != null && duration > 0) {
-    buttons.push({ key: 'loop', label: t.loopBtn, active: looping, title: t.loopTitle });
-    await vacnet.ui.setMarkers([{ time: Math.min(duration, Math.max(0, eventTime)), label: t.marker, color: 'amber' }]);
-  } else {
-    await vacnet.ui.setMarkers([]);
-  }
+  if (bounds()) buttons.push({ key: 'loop', label: t.loopBtn, active: looping, title: t.loopTitle });
+  await vacnet.ui.setMarkers(bounds() ? [{ time: eventTime, label: t.marker, color: 'amber' }] : []);
   await vacnet.ui.setButtons(buttons);
 }
 
-async function restoreRate() {
-  if (!slowed) return;
-  slowed = false;
-  await vacnet.player.setSpeed(previousRate);
+async function release() {
+  if (applied) await vacnet.player.setTemporarySpeed(null);
+  applied = false;
 }
 
-vacnet.on('settings-changed', async ({ values }) => {
-  settings = values;
-  active = Boolean(values.enabled);
-  if (!active) await restoreRate();
-  await syncUi();
-});
-
-vacnet.on('clip-loaded', async ({ clip }) => {
-  await restoreRate();
-  looping = false;
-  eventTime = typeof clip?.eventTime === 'number' && Number.isFinite(clip.eventTime) && clip.eventTime >= 0 ? clip.eventTime : null;
-  duration = typeof clip?.webmDuration === 'number' && Number.isFinite(clip.webmDuration) ? clip.webmDuration : 0;
-  await syncUi();
-});
-
-vacnet.on('player-time-changed', async (state) => {
-  if (state?.duration > 0) duration = state.duration;
-  const loop = await vacnet.player.getLoop();
-  if (looping !== Boolean(loop)) { looping = Boolean(loop); await syncUi(); }
-  if (!active || eventTime == null || state.paused || state.ended) return;
-  const before = Number(settings.before ?? 1.5);
-  const after = Number(settings.after ?? 1.5);
-  const targetRate = Number(settings.slowRate ?? 0.5);
-  const inWindow = state.currentTime >= Math.max(0, eventTime - before) && state.currentTime <= eventTime + after;
-  if (inWindow && !slowed) {
-    if (state.playbackRate > targetRate) {
-      previousRate = state.playbackRate;
-      slowed = true;
-      await vacnet.player.setSpeed(targetRate);
-    }
-  } else if (!inWindow && slowed) {
-    await restoreRate();
+async function update(state) {
+  if (state.duration > 0 && duration !== state.duration) {
+    duration = state.duration;
+    await syncUi();
   }
-});
+  if (looping && !state.loop && !await vacnet.player.getLoop()) {
+    looping = false;
+    await syncUi();
+  }
+  const span = bounds();
+  if (!active || !span || state.ended || state.currentTime < span[0] || state.currentTime >= span[1]) {
+    await release();
+    overridden = false;
+    return;
+  }
+  const rate = Number(settings['slow-rate']);
+  // Events already queued before the speed change may still carry the previous rate.
+  if (applied && state.playbackRate !== rate && state.playbackRate === state.preferredRate
+      && (await vacnet.player.getState()).playbackRate === state.preferredRate) {
+    await release();
+    overridden = true;
+  }
+  if (!applied && !overridden && !state.paused && state.playbackRate > rate) {
+    applied = await vacnet.player.setTemporarySpeed(rate);
+  }
+}
 
-vacnet.on('player-action', async ({ key }) => {
+async function setLoop() {
+  const span = bounds();
+  if (!span && looping) await vacnet.player.clearLoop();
+  looping = !!span && await vacnet.player.setLoop(span[0], span[1]);
+}
+
+listen('clip-loaded', async ({ clip }) => {
+  if (task !== clip.taskId || eventTime !== clip.eventTime) {
+    await release();
+    if (looping) await vacnet.player.clearLoop();
+    looping = overridden = false;
+  }
+  task = clip.taskId;
+  eventTime = Number.isFinite(clip.eventTime) && clip.eventTime >= 0 ? clip.eventTime : null;
+  const state = await vacnet.player.getState();
+  duration = state.duration || clip.webmDuration || 0;
+  await syncUi();
+  await update(state);
+});
+listen('settings-changed', async ({ values }) => {
+  await release();
+  if (values.enabled !== settings.enabled) active = values.enabled;
+  const resize = values.before !== settings.before || values.after !== settings.after;
+  settings = values;
+  if (looping && resize) await setLoop();
+  overridden = false;
+  await update(await vacnet.player.getState());
+  await syncUi();
+});
+for (const name of ['player-time-changed', 'player-playing', 'player-ended', 'player-speed-changed']) {
+  listen(name, update);
+}
+listen('player-action', async ({ key }) => {
   if (key === 'toggle') {
     active = !active;
-    if (!active) await restoreRate();
-    await syncUi();
-  } else if (key === 'loop' && eventTime != null && duration > 0) {
+    overridden = false;
+    await update(await vacnet.player.getState());
+  } else if (key === 'loop') {
     if (looping) {
       await vacnet.player.clearLoop();
       looping = false;
-    } else {
-      const before = Number(settings.before ?? 1.5);
-      const after = Number(settings.after ?? 1.5);
-      const start = Math.max(0, eventTime - before);
-      const end = Math.min(duration, Math.max(start + 0.5, eventTime + after));
-      looping = await vacnet.player.setLoop(start, end);
-    }
-    await syncUi();
+    } else await setLoop();
   }
+  await syncUi();
 });
-
-await syncUi();
-return async () => {
-  await restoreRate();
-  await vacnet.player.clearLoop();
-  await vacnet.ui.setButtons([]);
-  await vacnet.ui.setMarkers([]);
-};`;
+await syncUi();`;
 
 const sessionInsights = String.raw`await vacnet.settings.define([
-  { key: 'slot', type: 'choice', label: t.slot, options: ['metrics', 'review'], default: 'metrics' },
-  { key: 'breakEvery', type: 'range', label: t.breakEvery, default: 25, min: 0, max: 100, step: 5 },
-  { key: 'notifyBreak', type: 'toggle', label: t.notifyBreak, default: true },
+  { key: 'slot', type: 'choice', label: t.slot, options: ['metrics', 'statistics', 'review'], default: 'metrics' },
+  { key: 'break-every', type: 'range', label: t.breakEvery, default: 25, min: 0, max: 100, step: 5 },
+  { key: 'notify-break', type: 'toggle', label: t.notifyBreak, default: true },
 ]);
 let settings = await vacnet.settings.get();
-const saved = await vacnet.session.get();
-let session = saved ?? { startedAt: Date.now(), count: 0, ids: [], verdicts: { positive: 0, negative: 0, unclear: 0, 'bad-clip': 0 } };
-let lastNotifiedAt = 0;
-
-function formatWatch(sec) {
-  const s = Math.max(0, Math.floor(sec));
-  const m = Math.floor(s / 60);
-  const h = Math.floor(m / 60);
-  return h > 0 ? h + 'h ' + (m % 60) + 'm' : m + 'm ' + (s % 60) + 's';
+function fresh(offset) {
+  return { startedAt: Date.now(), offset, count: 0, recent: [],
+    verdicts: { positive: 0, negative: 0, unclear: 0, 'bad-clip': 0 } };
+}
+let session = await vacnet.session.get() ?? fresh(0);
+let panel = null;
+let revision = 0;
+function formatWatch(seconds) {
+  const s = Math.max(0, Math.floor(seconds));
+  const two = n => String(n).padStart(2, '0');
+  return [Math.floor(s / 3600), Math.floor(s / 60) % 60, s % 60].map(two).join(':');
 }
 
 async function render() {
-  const summary = await vacnet.history.getSummary();
-  const state = await vacnet.player.getState();
-  const hours = Math.max(1 / 60, (Date.now() - session.startedAt) / 3600000);
-  const pace = session.count > 0 ? Math.round(session.count / hours) : 0;
-  const breakEvery = Number(settings.breakEvery ?? 25);
-  const breakDue = breakEvery > 0 && session.count > 0 && session.count % breakEvery === 0;
-  const slot = settings.slot === 'review' ? 'review' : 'metrics';
-  const other = slot === 'review' ? 'metrics' : 'review';
-  vacnet.ui.clearCard(other);
-  const total = Math.max(1, session.count);
+  const seq = ++revision;
+  const [summary, state] = await Promise.all([vacnet.history.getSummary(), vacnet.player.getState()]);
+  if (seq !== revision) return;
+  const elapsed = Math.max(60000, Date.now() - session.startedAt);
+  const pace = Math.round(session.count * 3600000 / elapsed);
+  const breakDue = settings['break-every'] > 0 && session.count > 0 && session.count % settings['break-every'] === 0;
+  const slot = settings.slot || 'metrics';
+  const bars = [['positive', t.pos], ['negative', t.neg], ['unclear', t.unc], ['bad-clip', t.bad]]
+    .map(([key, label]) => ({ label: label + ' · ' + session.verdicts[key], value: session.verdicts[key] / Math.max(session.count, 1) }));
   vacnet.ui.setCard({
-    slot,
-    tone: breakDue ? 'warn' : 'info',
-    title: t.title,
-    text: breakDue ? t.breakMsg : '',
+    slot, title: t.title, tone: breakDue ? 'warn' : 'info', text: breakDue ? t.breakMsg : '',
     rows: [
       { label: t.session, value: String(session.count) },
       { label: t.pace, value: String(pace) },
       { label: t.today, value: String(summary.todayCount) },
-      { label: t.watch, value: formatWatch(state.sessionSeconds ?? 0) },
+      { label: t.watch, value: formatWatch((state.sessionSeconds || 0) - session.offset) },
     ],
-    bars: [
-      { label: t.pos, value: session.verdicts.positive / total },
-      { label: t.neg, value: session.verdicts.negative / total },
-      { label: t.unc, value: session.verdicts.unclear / total },
-      { label: t.bad, value: session.verdicts['bad-clip'] / total },
-    ],
-    actions: [{ key: 'reset', label: t.reset }],
+    bars, actions: [{ key: 'reset', label: t.reset }],
   });
 }
 
 vacnet.on('verdict-submitted', async ({ clip, verdicts, badClip }) => {
-  const id = clip?.taskId ?? null;
-  if (id && session.ids.includes(id)) return;
-  if (id) session.ids = [...session.ids.slice(-399), id];
-  session.count++;
-  if (badClip) session.verdicts['bad-clip']++;
-  else if (verdicts?.cheating === 'positive') session.verdicts.positive++;
-  else if (verdicts?.cheating === 'negative') session.verdicts.negative++;
-  else session.verdicts.unclear++;
+  const id = clip?.taskId;
+  if (!id) return;
+  const answers = Object.values(verdicts || {});
+  const result = badClip ? 'bad-clip' : answers.includes('positive') ? 'positive'
+    : answers.length && answers.every(v => v === 'negative') ? 'negative' : 'unclear';
+  const index = session.recent.findIndex(entry => entry[0] === id);
+  if (index >= 0) {
+    const previous = session.recent.splice(index, 1)[0][1];
+    session.verdicts[previous]--;
+  } else session.count++;
+  session.verdicts[result]++;
+  session.recent.push([id, result]);
+  // IDs are ASCII. Leave room for counters within the 64 KiB session quota.
+  if (session.recent.length > 1000) session.recent.shift();
+  if (JSON.stringify(session.recent).length > 64000) session.recent.splice(0, 10);
+  const remind = index < 0 && settings['break-every'] > 0 && settings['notify-break'] && session.count % settings['break-every'] === 0;
   await vacnet.session.set(session);
-  const breakEvery = Number(settings.breakEvery ?? 25);
-  if (breakEvery > 0 && settings.notifyBreak && session.count % breakEvery === 0 && session.count !== lastNotifiedAt) {
-    lastNotifiedAt = session.count;
-    await vacnet.ui.notify(t.breakMsg + ' (' + session.count + ')');
-  }
+  if (remind) await vacnet.ui.notify(t.breakMsg + ' (' + session.count + ')');
   await render();
 });
 
-vacnet.on('history-changed', () => { void render(); });
-vacnet.on('panel-changed', ({ panel }) => { if (panel === 'metrics') void render(); });
-vacnet.on('settings-changed', ({ values }) => { settings = values; void render(); });
-vacnet.on('card-action', async ({ key }) => {
-  if (key === 'reset') {
-    session = { startedAt: Date.now(), count: 0, ids: [], verdicts: { positive: 0, negative: 0, unclear: 0, 'bad-clip': 0 } };
-    lastNotifiedAt = 0;
-    await vacnet.session.clear();
-    await render();
-  }
+vacnet.on('history-changed', render);
+vacnet.on('panel-changed', event => { panel = event.panel; if (panel === settings.slot) return render(); });
+vacnet.on('settings-changed', ({ values }) => {
+  if (values.slot !== settings.slot) vacnet.ui.clearCard(settings.slot);
+  settings = values;
+  return render();
 });
-
-await render();`;
+vacnet.on('card-action', async ({ key }) => {
+  if (key !== 'reset') return;
+  session = fresh((await vacnet.player.getState()).sessionSeconds || 0);
+  await vacnet.session.set(session);
+  await render();
+});
+await render();
+const clock = setInterval(() => {
+  if (panel === settings.slot || (settings.slot === 'review' && !panel)) void render();
+}, 1000);
+return () => clearInterval(clock);`;
 
 export function pluginLibrary(locale: Locale): PluginDraft[] {
   const ui = pluginCopy(locale);
@@ -264,20 +257,19 @@ export function pluginLibrary(locale: Locale): PluginDraft[] {
     };
   }
   return [
-    plugin('review-timer', '2.1.0', copy.timer, ui.timerInfo, ['ui.cards', 'player.read', 'clip.read', 'review.read'], timer, {
-      active: ui.active, current: copy.pluginTimerCurrent, average: copy.pluginTimerAverage,
-      best: ui.best, tasks: ui.tasks, sec: messages[locale].seconds,
+    plugin('review-timer', '2.2.0', copy.timer, ui.timerInfo, ['ui.cards', 'player.read', 'clip.read', 'review.read'], timer, {
+      locale, current: copy.pluginTimerCurrent, hour: ui.timerHour, sec: messages[locale].seconds,
     }),
     plugin('video-filters', '1.1.0', ui.filters, ui.filtersInfo, ['ui.styles'], filters, {
       brightness: ui.brightness, contrast: ui.contrast, saturation: ui.saturation,
     }),
-    plugin('auto-slow-mo', '1.0.0', ui.autoSlowMo, ui.autoSlowMoInfo,
+    plugin('auto-slow-mo', '1.1.0', ui.autoSlowMo, ui.autoSlowMoInfo,
       ['clip.read', 'player.read', 'player.control', 'ui.cards'], autoSlowMo, {
         name: ui.autoSlowMo, enable: ui.autoSlowMoEnable, rate: ui.autoSlowMoRate,
         before: ui.autoSlowMoBefore, after: ui.autoSlowMoAfter, btn: ui.autoSlowMoBtn,
         loopBtn: ui.autoSlowMoLoop, loopTitle: ui.autoSlowMoLoopTitle, marker: ui.autoSlowMoMarker,
       }),
-    plugin('session-insights', '1.0.0', ui.insights, ui.insightsInfo,
+    plugin('session-insights', '1.1.0', ui.insights, ui.insightsInfo,
       ['clip.read', 'history.stats', 'player.read', 'review.read', 'ui.cards'], sessionInsights, {
         title: ui.insights, slot: ui.insightsSlot, breakEvery: ui.insightsBreak,
         notifyBreak: ui.insightsNotify, session: ui.insightsSession, pace: ui.insightsPace,

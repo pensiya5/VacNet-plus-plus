@@ -57,10 +57,8 @@ export default defineBackground(() => {
   const welcome = createWelcomeService(browser.storage.local);
   const checkUpdates = createUpdateChecker(browser.storage.local, readExtensionVersion);
   const pluginQueue = createPluginStorageQueue();
-  const writePluginDraft = !import.meta.env.FIREFOX ? createPluginDraftWriter(browser.storage.local, pluginQueue) : undefined;
-  const handlePluginRuntime = !import.meta.env.FIREFOX
-    ? createPluginRuntimeHandler(browser.storage.local, fetch, { enqueue: pluginQueue, verifyDraftExists: true })
-    : undefined;
+  const writePluginDraft = createPluginDraftWriter(browser.storage.local, pluginQueue);
+  const handlePluginRuntime = createPluginRuntimeHandler(browser.storage.local, fetch, { enqueue: pluginQueue, verifyDraftExists: true });
   const probeWebmMetadata = createWebmMetadataHandler(fetch);
 
   browser.runtime.onInstalled?.addListener((details) => {
@@ -77,14 +75,14 @@ export default defineBackground(() => {
       async importBackup(text: string) {
         const parsed = parseImport(text);
         const result = await live.importBackup(text);
-        if (result.ok && parsed.ok && !parsed.value.historyOnly && parsed.value.plugins !== undefined && !import.meta.env.FIREFOX) {
+        if (result.ok && parsed.ok && !parsed.value.historyOnly && parsed.value.plugins !== undefined) {
           await replaceBackedUpPlugins(parsed.value.plugins, pluginQueue);
         }
         return result;
       },
       async clearHistory() {
         const result = await live.clearHistory();
-        if (result.ok && !import.meta.env.FIREFOX) await browser.storage.local.remove(GOAL_PROGRESS_KEY);
+        if (result.ok) await browser.storage.local.remove(GOAL_PROGRESS_KEY);
         return result;
       },
     },

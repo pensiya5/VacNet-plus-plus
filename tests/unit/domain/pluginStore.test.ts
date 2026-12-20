@@ -37,6 +37,40 @@ it('limits links to catalog paths and constructs package URLs from validated IDs
   }
 });
 
+it('recognizes the original daily goal package exactly and supplies the placement setting', async () => {
+  const current = storePackages('en').find(item => item.id === 'daily-goal')!;
+  const fields = [{ key: 'target', label: 'Clips per day', type: 'number', default: 10, min: 1, max: 500 }];
+  const original = {
+    ...current,
+    version: '1.0.0',
+    description: 'Set a daily clip target in Statistics, track your streak and get halfway and completion notifications.',
+    source: 'await vacnet.settings.define(' + JSON.stringify(fields, null, 2) + ');\nawait vacnet.tools.activate("daily-goal");',
+  };
+  const text = exportPackage(original);
+  const upgraded = await verifiedPackage(text, current.id, await sha256Hex(text));
+  expect(upgraded).toEqual(current);
+  expect(upgraded.source).toContain('"below-verdict"');
+  await expect(verifiedPackage(text, current.id, '0'.repeat(64))).rejects.toThrow();
+  const modified = exportPackage({ ...original, source: original.source + '//' });
+  await expect(verifiedPackage(modified, current.id, await sha256Hex(modified))).rejects.toThrow();
+});
+
+it('rejects invalid declared checksums and substitutions for a bundled release', async () => {
+  const items = storePackages('en');
+  const timer = items.find(item => item.id === 'review-timer')!;
+  for (const sha256 of ['', 'x'.repeat(64), 123, null]) {
+    const catalog = JSON.stringify({ version: 1, packages: [{ ...timer, sha256 }] });
+    expect(() => verifiedCatalog(catalog, items)).toThrow();
+  }
+  const changed = { ...timer, source: '// different script' };
+  const text = exportPackage(changed);
+  await expect(verifiedPackage(text, timer.id, await sha256Hex(text))).rejects.toThrow();
+  const update = exportPackage({ ...changed, version: '2.3.0' });
+  await expect(verifiedPackage(update, timer.id, await sha256Hex(update))).resolves.toMatchObject({
+    version: '2.3.0', source: changed.source,
+  });
+});
+
 it('verifies built-in packages strictly and accepts SHA-256-checked external pure-JS packages', async () => {
   const items = storePackages('en');
   const first = items[0]!;

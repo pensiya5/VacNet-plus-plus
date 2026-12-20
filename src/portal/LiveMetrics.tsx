@@ -5,9 +5,9 @@ import { liveCopy } from '../i18n/liveCopy';
 import { messages, verdictLabel, type Locale } from '../i18n/messages';
 import { describeClipFormat } from './LiveReviewChrome';
 import {
-  displayMediaUrl, formatDecisionTime, localFingerprint, MATCH_ID_LABELS, mediaIdentity, nativeTaskMarker,
-  nativeVerdictFields, readNativeSubmissionTick, readPublishedDetails, resolveClipEventTime, selectedNativeVerdict, TASK_ID_LABELS,
-  type NativeReview,
+  CLIP_RANGE_LABELS, displayMediaUrl, formatDecisionTime, localFingerprint, MATCH_ID_LABELS, mediaIdentity,
+  nativeTaskMarker, nativeVerdictFields, readNativeSubmissionTick, readPublishedDetails, readScriptClipRange,
+  resolveClipEventTime, selectedNativeVerdict, TASK_ID_LABELS, type NativeReview,
 } from './nativeReview';
 import { LiveIcon } from './LiveIcon';
 import { PluginCards } from './plugins/PluginCards';
@@ -71,7 +71,10 @@ export function LiveMetrics({
   const decision = selection?.answers.map(({ verdictId }) => verdictLabel(locale, selection.format, verdictId)).join(' · ');
   const submissionTick = readNativeSubmissionTick(review);
   const clipFormat = published(['clip format', 'формат клипа']) ?? describeClipFormat(video, identity);
-  const derivedRange = Number.isFinite(video.duration) && video.duration > 0 ? `0.000 – ${video.duration.toFixed(3)}` : undefined;
+  const scriptRange = readScriptClipRange(review.layout.ownerDocument);
+  const derivedRange = scriptRange
+    ? `${scriptRange.start.toFixed(3)} – ${scriptRange.end.toFixed(3)}`
+    : Number.isFinite(video.duration) && video.duration > 0 ? `0.000 – ${video.duration.toFixed(3)}` : undefined;
   const eventSeconds = resolveClipEventTime(review, format, eventTime);
   const derivedEvent = eventSeconds !== undefined ? `${eventSeconds.toFixed(3)} ${t.seconds}` : undefined;
   const statusText = video.error ? copy.unavailable : video.readyState >= 1 ? copy.ready : copy.checkingMedia;
@@ -90,7 +93,7 @@ export function LiveMetrics({
         [copy.app, published(['application', 'app', 'приложение'])],
         [copy.reviewType, published(['review type', 'тип проверки']) ?? (format ? t[format] : undefined)],
         [copy.clipFormat, clipFormat],
-        [copy.clipRange, published(['segment', 'clip range', 'отрезок', 'отрезок клипа']) ?? derivedRange],
+        [copy.clipRange, published(CLIP_RANGE_LABELS) ?? derivedRange],
         [copy.eventTime, published(['event time', 'время события']) ?? derivedEvent],
         [copy.clipDate, clipDate ?? published(['clip date', 'дата клипа'])],
         [copy.compositeKey, ids.composite],

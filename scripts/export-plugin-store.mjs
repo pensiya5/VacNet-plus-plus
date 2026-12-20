@@ -9,7 +9,7 @@ const CATEGORIES = {
   'mouse-control': 'player',
   'custom-hotkeys': 'player',
   'auto-slow-mo': 'player',
-  'review-timer': 'player',
+  'review-timer': 'stats',
   'sound-booster': 'audio',
   'sound-pack': 'audio',
   'custom-background': 'look',

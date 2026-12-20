@@ -1135,10 +1135,8 @@ label.headerActionButton { position: relative; overflow: hidden; }
 .goal progress::-webkit-progress-bar { background: transparent; }
 .goal progress::-webkit-progress-value { background: #f18636; border-radius: 6px; }
 .goal progress::-moz-progress-bar { background: #f18636; border-radius: 6px; }
-.goal form, .goal label { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.goal form { justify-content: space-between; }
-.goal input { width: 66px; padding: 5px 8px; background: var(--vacnet-bg); color: inherit; border: 1px solid var(--vacnet-border); border-radius: 6px; }
-.goal form button { min-height: 32px; padding: 6px 12px; }
+.reviewCardsRoot .goal { margin-bottom: 0; }
+.reviewCardsRoot .goal + .reviewCards { margin-top: 10px; }
 .storeSource { font-size: 12px; color: var(--vacnet-muted); }
 .storeSource a { color: var(--vacnet-accent); }
 .storeSource summary { cursor: pointer; }
@@ -1419,7 +1417,8 @@ label.headerActionButton { position: relative; overflow: hidden; }
 .pluginSettings h4 { margin: 0; font-size: 12px; font-weight: 600; color: var(--vacnet-muted); }
 .pluginItemButton { min-height: 32px; padding: 4px 10px; }
 
-.metricsCards, .reviewCards { display: grid; gap: 10px; }
+.metricsCards, .statisticsCards, .reviewCards { display: grid; gap: 10px; }
+.statisticsCards { margin-bottom: 16px; font-variant-numeric: tabular-nums; }
 .reviewCards { grid-template-columns: minmax(0, 1fr); }
 .repeatBox {
   display: grid;

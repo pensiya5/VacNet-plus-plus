@@ -42,7 +42,7 @@
 | 🔁 **Repeat clips** | Check your previous answer. Enable Auto-verdict to fill it in when the same segment comes up again. |
 | 📊 **Statistics** | See today’s verdict distribution and active watch time for the session, excluding pauses, seeking and buffering. |
 | 🔎 **Metrics** | Open Developer metrics to inspect clip details, player status, the selected answer and the current submission step. |
-| 🧩 **Plugins** | Install the review timer or video filters, write your own or import `.js` and `.vacplugin` files in Chromium browsers. |
+| 🧩 **Plugins** | Install the review timer or video filters, write your own or import `.js` and `.vacplugin` files in Chromium and Firefox. |
 | 🔄 **Updates** | VacNet++ checks GitHub for new releases automatically. Use the button at the bottom left to check immediately. Install updates manually. |
 | 🌙 **Appearance** | Choose from six themes, switch between light and dark modes and toggle background snow. Hide your nickname before recording your screen. |
 
@@ -54,15 +54,27 @@ VacNet++ uses the first supported language in your browser preferences. It suppo
 
 ### Plugins
 
-In Chromium, open **Plugins → Store**. Search by name or category, review permissions and click **Install**. Choose from Magnifier, Hold Slow Motion, Auto Slow-Mo Trigger, Mouse Control, Sound Booster, Custom Hotkeys, Streamer Mode, Custom Background, Sound Pack, Daily goal, Session Insights, Review timer and Video filters.
+In Chromium or Firefox, open **Plugins → Store**. Search by name or category, review permissions and click **Install**. Choose from Magnifier, Hold Slow Motion, Auto Slow-Mo Trigger, Mouse Control, Sound Booster, Custom Hotkeys, Streamer Mode, Custom Background, Sound Pack, Daily goal, Session Insights, Review timer and Video filters.
+
+**Streamer Mode** replaces your nickname in the header with “Reviewer”. Clip details, counts, history and metrics stay visible on recordings. Disabling the plugin restores the previous Hide nickname preference.
+
+**Session Insights** tracks reviews, pace, watch time and outcomes. Its card appears in Developer metrics by default. Move it to Statistics or below the verdict in plugin settings. The most recent answer replaces an earlier one for a recent task. For four-category reviews, any positive answer counts as cheating, all negative answers count as clean and other combinations count as unclear.
+
+**Mouse and magnifier.** Hold the right mouse button over the video and scroll to adjust magnification. You can remap the wheel, Shift + wheel and middle click in Mouse Control. While the lens is open, scrolling only changes magnification.
 
 All 13 packages work offline. To use the [private plugin repository](https://github.com/pensiya5/VacNet-plus-plus-plugins), run `node serve.mjs` in its checkout. Expand **Catalog URL** and click **Load from link** with the default `http://127.0.0.1:47815/catalog.json`. The store verifies versions, permissions and SHA-256 checksums for external pure-JS packages. No GitHub token is needed in the extension.
 
-Install **Plugins → Store → Statistics → Daily goal** to enable the flame. Set a target of 1–500 clips in the plugin settings or in **Statistics**. Disabling the plugin hides the card and flame and stops goal notifications. History and settings are preserved. The default is 10. Each distinct task with a local verdict counts once per local day. Bad clip reports are excluded. When notifications are enabled, in-page messages mark halfway and completion. A flame marks completion and the streak counts consecutive days. Clearing history resets the streak.
+**Automatic plugin updates.** VacNet++ checks each plugin’s original catalog when the review page opens and every hour while it stays open. The built-in catalog ships with the extension. Linked plugins need access to the same catalog URL. Compatible updates install automatically and preserve settings. New permissions require approval. Locally edited copies stay unchanged.
+
+**Review timer** is in the store’s **Statistics** category. The **Statistics** panel shows active viewing time for the current clip and the number of distinct clips reviewed in the last 60 minutes while the timer was enabled. Pausing and seeking add no time. Retries and bad clip reports do not increase the count.
+
+Install **Plugins → Store → Statistics → Daily goal**. In **Plugins**, set a target of 1–500 clips per day (default 10). The goal card appears below **Your verdict** by default. To move it to **Statistics**, turn off **Show progress below “Your verdict”** in the plugin settings.
+
+Each distinct task with a local verdict counts once per local day. Bad clip reports are excluded. When notifications are enabled, in-page messages mark halfway and completion. A flame marks completion and the streak counts consecutive days. Disabling the plugin hides the card and flame and stops goal notifications. History and settings are preserved. Clearing history resets the streak.
 
 After upgrading from 5.0, review the permissions of each existing plugin and save to run it. Code and data remain local. **Manage → Export** creates a `.vacplugin` package with optional settings. Full database backups also include plugin code and settings (stripping `review.submit` and `media.frame` on restore). Binary assets and private plugin data stay out of exports and backups.
 
-Submitting verdicts and capturing video frames require separate consent. Only enable code you trust. Plugins are unavailable in Firefox. [Plugin guide](docs/plugins.md)
+Submitting verdicts and capturing video frames require separate consent. Only enable code you trust. Firefox runs each plugin in a separate QuickJS runtime. The local server must accept `moz-extension://` origins. [Plugin guide](docs/plugins.md)
 
 ## Screenshots
 

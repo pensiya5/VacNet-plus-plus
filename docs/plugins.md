@@ -2,14 +2,14 @@
 
 VacNet++ runs local JavaScript plugins inside isolated Chromium MV3 sandboxed extension pages (`plugin-sandbox.html`). Each enabled plugin runs in its own iframe with a dedicated `MessageChannel` port and zero direct access to the `counter-strike.net` DOM or `chrome.*` APIs.
 
-> **Firefox MV3:** The plugin sandbox is excluded from Firefox MV3 builds; the **Plugins** panel displays an unsupported notice.
+> **Firefox MV3** runs the same plugin API in a separate QuickJS runtime per plugin. The WebAssembly engine ships with the extension. The guest has access to JavaScript, the VacNet++ API, timers and number formatting. Browser globals such as document, fetch, localStorage and browser are unavailable. Each runtime has a 24 MiB heap limit, up to 64 timers, and a 150 ms execution budget per event. Use a catalog server that accepts Firefox extension origins.
 
 ---
 
 ## 1. Quickstart
 
 ### Writing a plugin in the editor
-1. Open **Plugins → Installed → New plugin** on a Chromium browser.
+1. Open **Plugins → Installed → New plugin** in Chromium or Firefox.
 2. Fill **Identifier** (`^[a-z0-9]+(?:-[a-z0-9]+)*$`, max 36 chars), **Name**, **Version**, **API version** (`API 2` recommended), and grant only the **Permissions** your plugin needs.
 3. Paste your JavaScript body (executed in `'use strict'` inside an `async` factory receiving `vacnet`). You can use top-level `await` and return an optional cleanup function `() => void | Promise<void>`.
 4. Click **Save and apply**. Errors and `vacnet.log(...)` messages appear under **Plugins → Logs** (last 100 entries for the current review, with text search and **Errors only** filter).
@@ -55,8 +55,11 @@ Run `node serve.mjs` inside the separate [private plugin repository](https://git
 }
 ```
 
-- **Pure-JS packages** (no `tool.*` permissions) can be added or updated dynamically from a connected catalog when a matching 64-hex `sha256` digest is present in `catalog.json`. Every install/update still opens the permission and code review screen.
-- **Built-in `tool.*` packages** always require an exact match against the shipped extension build.
+- **Pure-JS packages** can be added or updated from a connected catalog when the package matches the 64-hex `sha256` digest in `catalog.json`. Install from a catalog you trust. A digest checks that the package matches the catalog. It does not authenticate the publisher.
+- The extension checks installed plugins on review page startup and hourly while the page is open. Bundled installs use the extension's catalog. Linked installs use the original catalog URL and also check when you reload that catalog. Only a higher version with the same author, API version and no additional or sensitive permissions can install automatically. Other updates require manual review.
+- Changing a plugin's source or metadata detaches it from automatic updates. Updates preserve settings, files, plugin data and enabled state. The catalog URL is local to the installation and excluded from exports.
+- A catalog entry matching a bundled ID and version must contain the original package. A declared digest must be valid even for bundled releases. Publish script changes under a new version. Packages with `tool.*` permissions must match a bundled release or its recognized migration copy.
+- If Firefox cannot load a catalog that works in Chromium, check whether the server allows `moz-extension://` origins. Restart the server after updating it. If you run it on a different port, enter the matching URL in the Store. The bundled catalog works without a server.
 - Allowed catalog URLs: IPv4 loopback (`http://127.0.0.1:<1024-59999>/catalog.json`) and the fixed official raw GitHub catalog URL. Requests send no credentials, reject redirects, and cap responses at 512 KiB.
 - Regenerate the 13 built-in packages and `catalog.json` with `node scripts/export-plugin-store.mjs ../VacNet-plus-plus-plugins` (Node.js 24+ with `registerHooks` and TypeScript stripping).
 
@@ -68,17 +71,17 @@ Run `node serve.mjs` inside the separate [private plugin repository](https://git
 | :--- | :--- | :--- | :--- |
 | `magnifier` | `player` | `tool` | Right-click hold lens (2×–8×, wheel adjusts zoom). |
 | `hold-slow-motion` | `player` | `tool` | Hold standalone `Shift` to slow down (ignores `Alt+Shift`, `Ctrl+Shift`, `Meta+Shift`, and chord presses). |
-| `mouse-control` | `player` | `tool` | Wheel seeks, `Shift + wheel` changes speed, middle click toggles zoom. |
+| `mouse-control` | `player` | `tool` | Assign seek, speed or frame steps to the wheel and Shift + wheel. Invert scrolling or use middle click for zoom, play/pause or jumping to the event. |
 | `custom-hotkeys` | `player` | `tool` | Rebind player keys using `hotkey` capture controls with conflict warnings and duplicate rejection. |
-| `auto-slow-mo` | `player` | JS (API 2) | Auto-slows around `clip.eventTime`, shows an amber marker, and adds `Slow-Mo` / `Loop ±` player buttons. |
-| `review-timer` | `player` | JS (API 2) | Active/elapsed timer, average, fastest, and unique task count; polls only when Metrics is open. |
+| `auto-slow-mo` | `player` | JS (API 2) | Temporarily slows playback around `clip.eventTime` without changing the saved speed. Adds an amber marker and `Slow-Mo` / `Loop ±` buttons. |
+| `review-timer` | `stats` | JS (API 2) | Statistics shows active viewing time for the current clip and distinct tasks reviewed in the last 60 minutes while the plugin was enabled. Retries count once. Bad clip reports are excluded. |
 | `sound-booster` | `audio` | `tool` | Gain (100–250%), bass/treble (±12 dB) via single `MediaElementAudioSourceNode` graph when CORS-readable (unity bypass when stopped); falls back to `captureStream()` on non-CORS cross-origin media. |
-| `sound-pack` | `audio` | `tool` | Separate cached audio slots (`play`, `pause`, `submit`) with synth fallback; skips spurious pause chime at clip end. |
-| `custom-background` | `look` | `tool` | Local PNG/JPEG/WebP background image (up to 2 MiB) and darkening slider. |
-| `streamer-mode` | `look` | `tool` | Masks nickname (syncs toolbar icon), hides clip details, history, and metrics. |
+| `sound-pack` | `audio` | `tool` | Enable play, pause and submit cues separately. Each uses a local file or a generated tone. New cues stop the preceding one. |
+| `custom-background` | `look` | `tool` | Preview a local PNG, JPEG or WebP up to 2 MiB. Adjust fit, vertical position and darkening. |
+| `streamer-mode` | `look` | `tool` | Replaces the nickname with the localized reviewer label. All panels and clip details remain visible. |
 | `video-filters` | `look` | JS (API 2) | Brightness, contrast, and saturation range sliders (`0–200%`). |
-| `daily-goal` | `stats` | `tool` | Daily clip goal (1–500), streak, halfway/completion toasts, properly handles raising the target on the same day. |
-| `session-insights` | `stats` | JS (API 2) | Session clip count, clips/hour pace, today count, watch time, verdict bars, reset, and break reminders. |
+| `daily-goal` | `stats` | `tool` | Set a daily target (1–500) in Plugins. Progress and the streak appear below the verdict panel by default. Disable `below-verdict` to move them to Statistics. Notifications mark halfway and completion. |
+| `session-insights` | `stats` | JS (API 2) | Show time, pace, verdicts and break reminders in Metrics, Statistics or below the verdict. Retries replace the previous answer for up to 1,000 recent IDs within the 64 KiB session limit. A four-category answer is positive if any category is positive, clean if all are negative, and unclear otherwise. |
 
 ---
 
@@ -88,7 +91,7 @@ Run `node serve.mjs` inside the separate [private plugin repository](https://git
 | :--- | :--- |
 | `clip.read` | Clip metadata and `clip-loaded` event. `deduplication` is `null` without `history.stats`. |
 | `player.read` | `vacnet.player.getState()`, `getLoop()`, and `player-*` events. |
-| `player.control` | `seek()`, `setSpeed()`, `setLoop()`, `clearLoop()`, and `emitPlayerCommand()`. |
+| `player.control` | `seek()`, `setSpeed()`, `setTemporarySpeed()`, `setLoop()`, `clearLoop()`, and `emitPlayerCommand()`. |
 | `history.stats` | `history-changed`, `deduplication` on `clip-loaded`, and `vacnet.history.getSummary()`. |
 | `history.read` | `vacnet.history.getSummary()` and sanitized `vacnet.history.query()` (never exposes `matchUrl` or signed tokens). |
 | `preferences.read` | `preferences-changed` event. |
@@ -181,11 +184,12 @@ API version `1` keeps legacy `storage`, `settings`, `ui.setCard`, `ui.clearCard`
 - `get(): Promise<Record<string, boolean | number | string>>`
 
 ### Player: `vacnet.player` *(API 2)*
-`PlayerState`: `{ currentTime, duration, paused, ended, playbackRate, volume, muted, zoom, fullscreen, loop, watchSeconds, sessionSeconds }` (`loop` is `{ start, end } | null`).
+`PlayerState`: `{ currentTime, duration, paused, ended, playbackRate, preferredRate, volume, muted, zoom, fullscreen, loop, watchSeconds, sessionSeconds }` (`loop` is `{ start, end } | null`).
 
 - `getState(): Promise<PlayerState>` (`player.read`)
 - `getLoop(): Promise<{ start: number; end: number } | null>` (`player.read`)
 - `seek(seconds: number): Promise<boolean>` (`player.control`)
+- `setTemporarySpeed(rate: 0.1 | 0.5 | null): Promise<boolean>` (`player.control`, API 2). The lowest active speed wins. Pass `null` to release your override. The host also releases it on shutdown. A manual speed change takes precedence.
 - `setSpeed(rate: 0.1 | 0.5 | 1 | 2 | 4): Promise<boolean>` (`player.control`)
 - `setLoop(start: number, end: number): Promise<boolean>` (`player.control`, min 0.1 s, one owner at a time, rendered on timeline)
 - `clearLoop(): Promise<boolean>` (`player.control`)
@@ -197,7 +201,7 @@ API version `1` keeps legacy `storage`, `settings`, `ui.setCard`, `ui.clearCard`
 
 ### UI & styles: `vacnet.ui` / `vacnet.dom`
 - `vacnet.ui.setCard(card)` (`ui.cards`; skips redundant re-renders when payload is unchanged):
-  - `slot: 'metrics' | 'review'`
+  - `slot: 'metrics' | 'review' | 'statistics'`
   - `tone?: 'info' | 'warn' | 'danger' | 'success'`
   - `title?: string` (max 120), `text?: string` (max 2000)
   - `rows?: [{ label, value }]` (max 12)

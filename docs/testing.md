@@ -1,4 +1,22 @@
-# 5.1.1 Plugin fixes, API v2 extensions, and store expansion
+# 5.1.0 release candidate
+
+2026-12-20 · Windows · Node.js 26.13.1
+
+TypeScript, 125 Vitest tests in 24 files and 71 Chromium fixture tests passed. Earlier runs had intermittent timeouts, including two light-mode checks. The final Chromium run passed all 71 without retries. A separate Chromium run installed the eight review tools from the loopback server on port 47815. The Chrome and Firefox MV3 builds passed manifest verification. Both ZIPs contain version 5.1.0 and match the generated SHA-256 checksums.
+
+The plugin checks cover nickname-only Streamer Mode, magnifier edges, configurable mouse actions, background previews, playback speed changes and loops, audio effects and analytics. A simulated session included 1,100 decisions and a correction. With a synthetic audio track in Chromium, the measured amplitude roughly doubled at 200% gain and returned to baseline when disabled. This check did not use Valve recordings.
+
+The new tests cover mismatched scripts claiming a bundled release, malformed catalog digests, four-part plugin versions and disabling Auto Slow-Mo during an event. Temporary slow motion leaves the saved speed intact.
+
+Firefox passed the installation and reload checks below with both the built-in catalog and a compatible server on port 47816. The older server running on port 47815 returned HTTP 403 for Firefox extension origins. Only local fixtures were used.
+
+## Firefox plugin support
+
+The Firefox 157 check used a temporary extension install in a fresh Playwright profile. The review page and WebM came from local fixtures. All 13 plugins started from the built-in catalog and from a loopback catalog. After reload, all 13 and an additional locally written plugin started again. The saved daily goal, Shift playback speed and restoration, magnifier canvas, statistics timer and custom statistics card were checked.
+
+The Vitest suite exercises the embedded engine, isolation, timers, event delivery and runaway script interruption. The regular Playwright suite runs in Chromium. The Firefox check did not use an authenticated portal, access real replay media or send verdicts.
+
+## Earlier 5.1 development checks for API v2 and the expanded store
 
 TypeScript passed. Vitest passed 109 tests across 21 files. Playwright passed 63 local Chromium tests with two workers and `VACNET_STORE_TEST=1` against `node serve.mjs` in the separate plugin catalog checkout (`13` exported `.vacplugin` packages with `sha256` digests in `catalog.json`). Chrome MV3 (25 files) and Firefox MV3 (23 files, plugin sandbox excluded) passed build verification.
 

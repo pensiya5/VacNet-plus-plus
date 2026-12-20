@@ -349,6 +349,10 @@ function validateFirefoxTarget(manifest, files, fileSet, errors) {
   if (manifest.sandbox !== undefined) {
     errors.push('Firefox manifest must not declare sandbox');
   }
+  if (manifest.content_security_policy?.extension_pages !== "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'") {
+    errors.push('Firefox extension CSP must allow the bundled WebAssembly engine only alongside local scripts');
+  }
+  if (!fileSet.has('licenses/quickjs.txt')) errors.push('Firefox build must include licenses/quickjs.txt');
   if (manifest.web_accessible_resources !== undefined && (!Array.isArray(manifest.web_accessible_resources) || manifest.web_accessible_resources.length > 0)) {
     errors.push('Firefox manifest must not declare web_accessible_resources');
   }

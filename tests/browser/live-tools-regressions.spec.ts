@@ -1,11 +1,113 @@
 import { chromium, expect, test } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
 import { dismissFirstRunWelcome, useLinearFixture, verdictFill } from './extensionHelpers';
 
 const reviewUrl = 'https://www.counter-strike.net/vacnet/clips';
 
-test('daily goal counts one local review, not retries, and notifies once', async () => {
+test('distinguishes store URL, download and verification failures and recovers on retry', async () => {
+  const context = await openReviewFixture();
+  try {
+    const url = 'http://127.0.0.1:47815/catalog.json';
+    const headers = { 'Access-Control-Allow-Origin': '*' };
+    let response = { status: 503, body: '' };
+    await context.route('http://127.0.0.1:47815/**', route =>
+      route.fulfill({ ...response, headers, contentType: 'application/json' }));
+    const page = context.pages()[0]!;
+    const panel = page.locator('vacnet-live-panel');
+    await page.locator('vacnet-live-tools').getByRole('button', { name: 'Plugins', exact: true }).click();
+    await panel.getByRole('button', { name: 'Store', exact: true }).click();
+    const summary = panel.locator('summary').filter({ hasText: 'Catalog URL' });
+    await summary.click();
+    const input = panel.locator('input[type=url]');
+    const load = panel.getByRole('button', { name: 'Load from link' });
+    const alert = panel.getByRole('alert');
+    await input.fill(url + '?invalid');
+    await load.click();
+    await expect(alert).toContainText('Unsupported catalog URL');
+    await input.fill(url);
+    await load.click();
+    await expect(alert).toContainText('Could not read the catalog');
+    await expect(panel.getByRole('listitem')).toHaveCount(13);
+    response = { status: 200, body: '{}' };
+    await load.click();
+    await expect(alert).toContainText('invalid catalog');
+    response.body = JSON.stringify({ version: 1, packages: [
+      { id: 'example', name: 'Example', version: '1.0.0', sha256: 'a'.repeat(64) },
+    ] });
+    await load.click();
+    await expect(summary).toContainText('Connected');
+    await expect(alert).toHaveCount(0);
+    const install = panel.getByRole('button', { name: 'Install', exact: true });
+    response = { status: 404, body: '' };
+    await install.click();
+    await expect(alert).toContainText('Could not download the plugin');
+    response = { status: 200, body: '{}' };
+    await install.click();
+    await expect(alert).toContainText('Plugin verification failed');
+    await panel.getByRole('button', { name: 'Built-in catalog', exact: true }).click();
+    await expect(alert).toHaveCount(0);
+    await expect(panel.getByRole('listitem')).toHaveCount(13);
+  } finally {
+    await context.close();
+  }
+});
+
+test('auto-updates from the installed catalog while preserving settings and disabled state', async () => {
+  const context = await openReviewFixture();
+  let version = '1.0.0';
+  await context.route('http://127.0.0.1:47815/**', route => {
+    const item = {
+      id: 'local-example', name: 'Local Example', version, author: 'Fixture', apiVersion: 2, permissions: [],
+      source: 'await vacnet.settings.define([{ key: "size", type: "number", label: "Example size", default: 10 }]);',
+    };
+    const text = JSON.stringify(item);
+    const body = route.request().url().endsWith('/catalog.json') ? JSON.stringify({ version: 1, packages: [
+      { id: item.id, name: item.name, version, sha256: createHash('sha256').update(text).digest('hex') },
+    ] }) : text;
+    return route.fulfill({ contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' }, body });
+  });
+  try {
+    const page = context.pages()[0]!;
+    const plugins = page.locator('vacnet-live-tools').getByRole('button', { name: 'Plugins', exact: true });
+    const panel = page.locator('vacnet-live-panel');
+    await plugins.click();
+    await panel.getByRole('button', { name: 'Store', exact: true }).click();
+    await panel.locator('summary').filter({ hasText: 'Catalog URL' }).click();
+    await panel.getByRole('button', { name: 'Load from link' }).click();
+    await expect(panel.getByText('Local Example', { exact: true })).toBeVisible();
+    const install = panel.getByRole('button', { name: 'Install', exact: true });
+    await install.click();
+    await install.click();
+    const size = panel.getByLabel('Example size');
+    await size.fill('24');
+    await size.press('Tab');
+    await panel.getByRole('switch').click();
+    await expect(panel.getByRole('switch')).not.toBeChecked();
+    version = '1.1.0';
+    await page.reload();
+    await plugins.click();
+    await expect(panel.getByText('v1.1.0', { exact: true })).toBeVisible();
+    await expect(panel.getByRole('switch')).not.toBeChecked();
+    await panel.getByRole('switch').click();
+    await expect(size).toHaveValue('24');
+    await panel.getByRole('button', { name: 'Edit', exact: true }).click();
+    await panel.getByLabel('Plugin code (JavaScript)').fill('// local edits');
+    await panel.getByRole('button', { name: 'Save and apply' }).click();
+    await expect(size).toHaveCount(0);
+    version = '1.2.0';
+    await page.reload();
+    await plugins.click();
+    await expect(panel.getByText('v1.1.0', { exact: true })).toBeVisible();
+    await expect(panel.getByText('Running', { exact: true })).toBeVisible();
+    await expect(size).toHaveCount(0);
+  } finally {
+    await context.close();
+  }
+});
+
+test('daily goal switches between statistics and verdict, counts retries once and notifies once', async () => {
   const context = await openReviewFixture();
   try {
     const page = context.pages()[0]!;
@@ -14,13 +116,16 @@ test('daily goal counts one local review, not retries, and notifies once', async
     const plugins = page.locator('vacnet-live-tools').getByRole('button', { name: 'Plugins', exact: true });
     const close = panel.getByRole('button', { name: 'Close panel' });
     const target = panel.getByLabel('Clips per day');
+    const placement = panel.getByRole('checkbox', { name: 'Show progress below “Your verdict”' });
+    const cards = page.locator('.verdict-column + vacnet-live-review-cards');
+    const progress = cards.getByRole('progressbar', { name: 'Daily goal' });
     await stats.click();
     await expect(target).toHaveCount(0);
     await close.click();
     await plugins.click();
     await panel.getByRole('button', { name: 'Store', exact: true }).click();
     await panel.getByRole('button', { name: 'Statistics', exact: true }).click();
-    await expect(panel.getByRole('listitem')).toHaveCount(2);
+    await expect(panel.getByRole('listitem')).toHaveCount(3);
     const goalItem = panel.getByRole('listitem').filter({ hasText: 'Daily goal' });
     await expect(goalItem).toBeVisible();
     await goalItem.getByRole('button', { name: 'Install', exact: true }).click();
@@ -28,46 +133,126 @@ test('daily goal counts one local review, not retries, and notifies once', async
     await panel.getByRole('button', { name: 'Install', exact: true }).click();
     await expect(panel.getByText('Running', { exact: true })).toBeVisible();
     await expect(target).toHaveValue('10');
+    await expect(placement).toBeChecked();
+    await close.click();
+    await expect(cards.getByText('0 / 10', { exact: true })).toBeVisible();
+    await plugins.click();
+    await placement.uncheck();
     await target.fill('3');
     await target.press('Tab');
     await close.click();
+    await page.reload();
     await stats.click();
+    await expect(panel.getByRole('progressbar', { name: 'Daily goal' })).toHaveAttribute('max', '3');
+    await expect(cards).toBeHidden();
+    await expect(target).toHaveCount(0);
+    await close.click();
+    await expect(cards).toBeHidden();
+    await plugins.click();
+    await expect(placement).not.toBeChecked();
     await expect(target).toHaveValue('3');
     await target.fill('1');
-    await panel.getByRole('button', { name: 'Apply', exact: true }).click();
-    await expect(panel.getByRole('progressbar', { name: 'Daily goal' })).toHaveAttribute('max', '1');
-    await panel.getByRole('button', { name: 'Close panel' }).click();
+    await target.press('Tab');
+    await placement.check();
+    await close.click();
+    await expect(progress).toBeVisible();
+    await expect(progress).toHaveAttribute('max', '1');
+    await expect(cards.getByLabel('Clips per day')).toHaveCount(0);
+    await page.screenshot({ path: 'artifacts/portal/daily-goal-verdict.png' });
     await page.evaluate(() => document.dispatchEvent(new Event('fixture:watched')));
     await page.locator('input[name=cheating][value=negative]').press('Space');
     await page.locator('#submitVerdictButton').click();
     await expect(page.locator('vacnet-live-overlay').getByText(/Daily goal reached/)).toBeVisible();
-    await expect(stats).toContainText('🔥');
+    await expect(stats).not.toContainText('🔥');
+    await expect(progress).toHaveAttribute('value', '1');
+    await expect(cards.getByText('Day streak · 1')).toBeVisible();
     await page.locator('input[name=cheating][value=skip]').press('Space');
     await page.locator('#submitVerdictButton').click();
+    await stats.click();
+    await expect(cards).toBeHidden();
+    await expect(panel.getByText('Current session')).toBeVisible();
+    await expect(panel.getByRole('progressbar', { name: 'Daily goal' })).toHaveCount(0);
+    await expect(panel.getByText('Day streak · 1')).toHaveCount(0);
+    await page.screenshot({ path: 'artifacts/portal/statistics-without-daily-goal.png' });
+    await page.reload();
+    await expect(cards.getByText('1 / 1', { exact: true })).toBeVisible();
+    await stats.click();
+    await expect(panel.getByText('Current session')).toBeVisible();
+    await expect(panel.getByRole('progressbar', { name: 'Daily goal' })).toHaveCount(0);
+    await expect(target).toHaveCount(0);
+    await expect(page.locator('vacnet-live-overlay').getByText(/Daily goal reached/)).toHaveCount(0);
+    await close.click();
+    await plugins.click();
+    await expect(target).toHaveValue('1');
+    await expect(placement).toBeChecked();
+    await panel.getByRole('switch').click();
+    await expect(stats).not.toContainText('🔥');
+    await close.click();
+    await expect(cards).toBeHidden();
+    await stats.click();
+    await expect(panel.getByRole('progressbar', { name: 'Daily goal' })).toHaveCount(0);
+    await close.click();
+    await plugins.click();
+    await panel.getByRole('switch').click();
+    await expect(placement).toBeChecked();
+    await expect(stats).not.toContainText('🔥');
+    await placement.uncheck();
+    await expect(stats).toContainText('🔥');
+    await close.click();
+    await expect(cards).toBeHidden();
     await stats.click();
     await expect(panel.getByText('1 / 1', { exact: true })).toBeVisible();
     await expect(panel.getByText('Day streak · 1')).toBeVisible();
     await page.screenshot({ path: 'artifacts/portal/daily-goal.png' });
+    await expect(page.locator('vacnet-live-overlay').getByText(/Daily goal reached/)).toHaveCount(0);
+  } finally { await context.close(); }
+});
+
+test('daily goal adds placement to an existing Russian installation without resetting the target', async () => {
+  const context = await openReviewFixture('ru-RU');
+  try {
+    const page = context.pages()[0]!;
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    const worker = context.serviceWorkers()[0] ?? await context.waitForEvent('serviceworker');
+    await worker.evaluate(async () => {
+      const scope = globalThis as unknown as {
+        chrome: { storage: { local: { set(values: Record<string, unknown>): Promise<void> } } };
+      };
+      const fields = [{ key: 'target', label: 'Клипов в день', type: 'number', default: 10, min: 1, max: 500 }];
+      await scope.chrome.storage.local.set({
+        'vacnet.live.plugin-draft.daily-goal': {
+          id: 'daily-goal', name: 'Цель на день', version: '1.0.0', enabled: true, author: 'VacNet++',
+          description: 'Задайте цель в статистике, поддерживайте серию дней и получайте уведомления на половине и при выполнении цели.',
+          apiVersion: 2, permissions: ['tool.daily-goal'],
+          source: 'await vacnet.settings.define(' + JSON.stringify(fields, null, 2) + ');\nawait vacnet.tools.activate("daily-goal");',
+        },
+        'vacnet.live.plugin-settings.daily-goal': { target: 17 },
+      });
+    });
     await page.reload();
-    await stats.click();
-    await expect(target).toHaveValue('1');
-    await expect(page.locator('vacnet-live-overlay').getByText(/Daily goal reached/)).toHaveCount(0);
-    await close.click();
-    await plugins.click();
-    await expect(target).toHaveValue('1');
-    await panel.getByRole('switch').click();
-    await expect(stats).not.toContainText('🔥');
-    await close.click();
-    await stats.click();
-    await expect(target).toHaveCount(0);
-    await close.click();
-    await plugins.click();
-    await panel.getByRole('switch').click();
-    await expect(stats).toContainText('🔥');
-    await close.click();
-    await stats.click();
-    await expect(panel.getByText('1 / 1', { exact: true })).toBeVisible();
-    await expect(page.locator('vacnet-live-overlay').getByText(/Daily goal reached/)).toHaveCount(0);
+    const panel = page.locator('vacnet-live-panel');
+    await page.locator('vacnet-live-tools').getByRole('button', { name: 'Плагины' }).click();
+    await expect(panel.getByLabel('Клипов в день')).toHaveValue('17');
+    await expect(panel.getByText('v1.1.0', { exact: true })).toBeVisible();
+    await expect(panel.getByText(/Задайте цель в статистике/)).toHaveCount(0);
+    await expect(panel.getByLabel('Показывать прогресс под панелью «Ваш вердикт»')).toBeChecked();
+    await panel.screenshot({ path: 'artifacts/portal/daily-goal-settings-ru.png' });
+    await panel.getByRole('button', { name: 'Закрыть панель' }).click();
+    const cards = page.locator('.verdict-column + vacnet-live-review-cards');
+    await page.reload();
+    await expect(cards.getByText('0 / 17', { exact: true })).toBeVisible();
+    for (const width of [1920, 800]) {
+      await page.setViewportSize({ width, height: 1080 });
+      const verdict = (await page.locator('.verdict-column').boundingBox())!;
+      const box = (await cards.boundingBox())!;
+      expect(box.y).toBeGreaterThan(verdict.y + verdict.height);
+      expect(box.x).toBeCloseTo(verdict.x, 0);
+      expect(box.width).toBeCloseTo(verdict.width, 0);
+      if (width === 1920) await page.screenshot({
+        path: 'artifacts/portal/daily-goal-verdict-ru.png',
+        clip: { ...verdict, height: box.y + box.height - verdict.y },
+      });
+    }
   } finally { await context.close(); }
 });
 
@@ -1299,7 +1484,142 @@ test('shows localized plugin permissions and search in the Russian store on narr
     expect(await dialog.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
     await panel.getByRole('button', { name: 'Установить' }).click();
     await expect(panel.getByText('Работает', { exact: true })).toBeVisible();
+    await panel.getByRole('button', { name: 'Закрыть панель' }).click();
+    await page.locator('vacnet-live-tools').getByRole('button', { name: 'Статистика', exact: true }).click();
+    const timer = panel.getByRole('region', { name: 'Таймер проверки' });
+    await expect(timer.getByRole('term')).toHaveText(['Текущий клип', 'Клипов за последний час']);
+    await timer.screenshot({ path: 'artifacts/portal/review-timer-ru.png' });
   } finally { await context.close(); }
+});
+
+test('Streamer Mode replaces only the nickname with Проверяющий and restores the previous preference', async () => {
+  const context = await openReviewFixture('ru-RU');
+  try {
+    const page = context.pages()[0]!;
+    const panel = page.locator('vacnet-live-panel');
+    const toggle = page.getByRole('button', { name: 'Скрыть никнейм' });
+    await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    await toggle.click();
+    await expect(page.locator('.PageHeader .right p')).toContainText('Fixture Reviewer');
+    const plugins = page.locator('vacnet-live-tools').getByRole('button', { name: 'Плагины', exact: true });
+    await plugins.click();
+    await panel.getByRole('button', { name: 'Магазин' }).click();
+    await panel.getByRole('searchbox').fill('стример');
+    const install = panel.getByRole('button', { name: 'Установить', exact: true });
+    await install.click();
+    await install.click();
+    await expect(toggle).toBeDisabled();
+    await panel.getByRole('button', { name: 'Закрыть панель' }).click();
+    await expect(page.locator('.vacnet-nickname-mask')).toBeVisible();
+    await expect(page.locator('.vacnet-nickname-mask')).toHaveText('Проверяющий');
+    await expect(page.locator('.vacnet-nickname')).toBeHidden();
+    await expect(page.locator('.vacnet-clip-details')).toBeVisible();
+    await expect(page.locator('.vacnet-reviewed-total')).toBeVisible();
+    await page.screenshot({ path: 'artifacts/portal/streamer-ru.png' });
+    await plugins.click();
+    await panel.getByRole('switch').click();
+    await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    await expect(page.locator('.vacnet-nickname-mask')).toHaveCount(0);
+    await expect(page.locator('.PageHeader .right p')).toContainText('Fixture Reviewer');
+  } finally { await context.close(); }
+});
+
+test('session breakdown updates a retried verdict, moves between panels and resets', async () => {
+  const context = await openReviewFixture();
+  try {
+    const page = context.pages()[0]!;
+    const panel = page.locator('vacnet-live-panel');
+    const tools = page.locator('vacnet-live-tools');
+    const open = (name: string) => tools.getByRole('button', { name, exact: true }).click();
+    const close = () => panel.getByRole('button', { name: 'Close panel' }).click();
+    await open('Plugins');
+    await panel.getByRole('button', { name: 'Store', exact: true }).click();
+    await panel.getByRole('searchbox').fill('session-insights');
+    const install = panel.getByRole('button', { name: 'Install', exact: true });
+    await install.click();
+    await install.click();
+    await expect(panel.getByText('Running', { exact: true })).toBeVisible();
+    await close();
+    await page.evaluate(() => document.dispatchEvent(new Event('fixture:watched')));
+    const card = panel.getByRole('region', { name: 'Session Insights' });
+    for (const [answer, label] of [['negative', 'Clean'], ['positive', 'Cheating']]) {
+      await page.locator('input[name=cheating][value=' + answer + ']').press('Space');
+      await page.locator('#submitVerdictButton').click();
+      await open('Developer metrics');
+      await expect(card.locator('dd').first()).toHaveText('1');
+      await expect(card.getByRole('listitem').filter({ hasText: label + ' · 1' })).toContainText('100%');
+      await close();
+    }
+    await open('Plugins');
+    await expect(panel.getByLabel('Notify on break')).toBeChecked();
+    await expect(panel.getByRole('slider', { name: /Break reminder/ })).toHaveValue('25');
+    await panel.getByLabel('Card location').selectOption('statistics');
+    await close();
+    await open('Statistics');
+    await expect(card.getByText('Clean · 0')).toBeVisible();
+    await card.screenshot({ path: 'artifacts/portal/session-insights.png' });
+    await card.getByRole('button', { name: 'Reset session' }).click();
+    await expect(card.locator('dd').first()).toHaveText('0');
+    await expect(card.locator('dd').last()).toHaveText('00:00:00');
+  } finally { await context.close(); }
+});
+
+test('Auto Slow-Mo loops around the marker and respects manual speed changes', async () => {
+  const context = await openReviewFixture('en-US', 3);
+  try {
+    const page = context.pages()[0]!;
+    const panel = page.locator('vacnet-live-panel');
+    const video = page.locator('video').first();
+    await page.locator('vacnet-live-tools').getByRole('button', { name: 'Plugins', exact: true }).click();
+    await panel.getByRole('button', { name: 'Store', exact: true }).click();
+    await panel.getByRole('searchbox').fill('auto-slow-mo');
+    const install = panel.getByRole('button', { name: 'Install', exact: true });
+    await install.click();
+    await install.click();
+    await expect(panel.getByLabel('Slow-mo speed')).toHaveValue('0.5');
+    await panel.getByRole('button', { name: 'Close panel' }).click();
+    const loop = page.locator('vacnet-live-player').getByRole('button', { name: 'Loop ±' });
+    await loop.click();
+    await expect(loop).toHaveAttribute('aria-pressed', 'true');
+    await expect(video).toHaveJSProperty('currentTime', 1.5);
+    await video.evaluate((v: HTMLVideoElement) => { v.currentTime = 6; });
+    await expect(video).toHaveJSProperty('currentTime', 1.5);
+    await video.evaluate((v: HTMLVideoElement) => v.play());
+    await expect(video).toHaveJSProperty('playbackRate', 0.5);
+    await video.evaluate((v: HTMLVideoElement) => {
+      v.defaultPlaybackRate = v.playbackRate = 2;
+      v.pause();
+    });
+    await loop.click();
+    await expect(loop).toHaveAttribute('aria-pressed', 'false');
+    await video.evaluate((v: HTMLVideoElement) => { v.currentTime = 6; });
+    await expect(video).toHaveJSProperty('currentTime', 6);
+    await expect(video).toHaveJSProperty('playbackRate', 2);
+  } finally { await context.close(); }
+});
+
+test('Auto Slow-Mo leaves the preferred speed intact when disabled mid-event', async () => {
+  const context = await openReviewFixture('en-US', 3);
+  try {
+    const page = context.pages()[0]!;
+    const panel = page.locator('vacnet-live-panel');
+    const video = page.locator('video').first();
+    await page.locator('vacnet-live-tools').getByRole('button', { name: 'Plugins', exact: true }).click();
+    await panel.getByRole('button', { name: 'Store', exact: true }).click();
+    await panel.getByRole('searchbox').fill('auto-slow-mo');
+    const install = panel.getByRole('button', { name: 'Install', exact: true });
+    await install.click();
+    await install.click();
+    await expect(panel.getByText('Running', { exact: true })).toBeVisible();
+    await video.evaluate(async (element: HTMLVideoElement) => { element.currentTime = 3; await element.play(); });
+    await expect(video).toHaveJSProperty('playbackRate', 0.5);
+    await video.evaluate((element: HTMLVideoElement) => element.pause());
+    await expect(video).toHaveJSProperty('defaultPlaybackRate', 1);
+    await panel.getByRole('switch', { name: /Enable plugin:/ }).click();
+    await expect(video).toHaveJSProperty('playbackRate', 1);
+  } finally {
+    await context.close();
+  }
 });
 
 test('keeps card input focus across text updates, reports duplicate IDs, and installs Auto Slow-Mo and Session Insights', async () => {
@@ -1360,7 +1680,61 @@ test('keeps card input focus across text updates, reports duplicate IDs, and ins
   } finally { await context.close(); }
 });
 
-async function openReviewFixture(locale = 'en-US') {
+test('separates different script-defined segments of the same video in clip details and previous verdict matching', async () => {
+  const context = await openReviewFixture('en-US');
+  try {
+    const page = context.pages()[0]!;
+    await expect(page.locator('video')).toHaveJSProperty('duration', 8);
+
+    const setTaskSegment = (taskId: string, marker: string, start: number, length: number) => page.evaluate(
+      ({ taskId, marker, start, length }) => {
+        delete document.body.dataset.submitted;
+        for (const row of Array.from(document.querySelectorAll<HTMLTableRowElement>('#detailsModalContent .detailstable tr'))) {
+          const key = row.cells[0]?.textContent?.trim().toLowerCase();
+          if (key === 'segment' || key === 'video' || key === 'clip') row.remove();
+          if (key === 'task id' || key === 'clip id') row.cells[1]!.textContent = taskId;
+        }
+        document.getElementById('fixture-segment-script')?.remove();
+        const script = document.createElement('script');
+        script.id = 'fixture-segment-script';
+        script.textContent = `const startTime = ${start}; const endTime = startTime + ${length}; if (typeof videojs === 'function') videojs('video');`;
+        document.body.append(script);
+        for (const input of document.querySelectorAll<HTMLInputElement>('.verdictbuttons input:checked')) {
+          input.checked = false;
+        }
+        document.querySelector('.verdicts-container')?.dispatchEvent(new Event('change', { bubbles: true }));
+        document.querySelector<HTMLInputElement>('input[name=verdict_task]')!.value = marker;
+      },
+      { taskId, marker, start, length },
+    );
+
+    const details = page.locator('.vacnet-clip-details');
+    const repeatCard = page.locator('vacnet-live-repeat');
+
+    await setTaskSegment('seg-task-1', 'synthetic-seg-task-1', 1, 2);
+    await expect(details.locator('[data-field="clipRange"]')).toHaveText('1.000 → 3.000');
+    await page.locator('input[name=cheating][value=positive]').press('Space');
+    await page.getByRole('button', { name: 'Confirm', exact: true }).click();
+    await expect(page.locator('body')).toHaveAttribute('data-submitted', 'positive');
+
+    // Second clip uses the same video file but a different script-defined segment.
+    await setTaskSegment('seg-task-2', 'synthetic-seg-task-2', 4, 2);
+    await expect(details.locator('[data-field="clipRange"]')).toHaveText('4.000 → 6.000');
+    await expect(repeatCard).toBeHidden();
+    await page.locator('input[name=cheating][value=negative]').press('Space');
+    await page.getByRole('button', { name: 'Confirm', exact: true }).click();
+    await expect(page.locator('body')).toHaveAttribute('data-submitted', 'negative');
+
+    // Returning to segment 1 must match Task 1 ("Cheating"), not the more recent Task 2 ("Not cheating").
+    await setTaskSegment('seg-task-3', 'synthetic-seg-task-3', 1, 2);
+    await expect(details.locator('[data-field="clipRange"]')).toHaveText('1.000 → 3.000');
+    await expect(repeatCard.getByRole('region', { name: 'Previous verdict' })).toBeVisible();
+    await expect(repeatCard.getByText('Cheating', { exact: true })).toBeVisible();
+    await expect(repeatCard.getByText('Not cheating', { exact: true })).toHaveCount(0);
+  } finally { await context.close(); }
+});
+
+async function openReviewFixture(locale = 'en-US', eventTime?: number) {
   const extension = resolve('.output/chrome-mv3');
   const [fixture, media] = await Promise.all([
     readFile('tests/fixtures/portal-native.html', 'utf8'), readFile('tests/fixtures/demo-review.webm'),
@@ -1374,10 +1748,19 @@ async function openReviewFixture(locale = 'en-US') {
       const requested = route.request().url();
       if (requested.startsWith('chrome-extension://')) return route.continue();
       if (requested === reviewUrl || requested.startsWith(reviewUrl + '?')) {
-        return route.fulfill({ contentType: 'text/html', body: fixture });
+        const body = eventTime === undefined ? fixture : fixture.replace('</table>',
+          `<tr><td>Event time</td><td>${eventTime}</td></tr></table>`);
+        return route.fulfill({ contentType: 'text/html', body });
       }
       if (/^https:\/\/www\.counter-strike\.net\/vacnet\/test-clip(?:-[^/]+)?\.webm$/.test(requested)) {
-        return route.fulfill({ contentType: 'video/webm', body: media });
+        const range = /^bytes=(\d+)-(\d*)$/.exec(route.request().headers().range ?? '');
+        if (range) {
+          const start = Number(range[1]);
+          const end = range[2] ? Math.min(Number(range[2]), media.length - 1) : media.length - 1;
+          return route.fulfill({ status: 206, contentType: 'video/webm', body: media.subarray(start, end + 1),
+            headers: { 'Accept-Ranges': 'bytes', 'Content-Range': `bytes ${start}-${end}/${media.length}` } });
+        }
+        return route.fulfill({ contentType: 'video/webm', body: media, headers: { 'Accept-Ranges': 'bytes' } });
       }
       return route.abort();
     });

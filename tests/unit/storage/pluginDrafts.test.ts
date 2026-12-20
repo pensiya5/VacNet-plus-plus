@@ -57,6 +57,19 @@ it('saves only the first of two concurrent creates for the same ID', async () =>
   expect(stored.get(key)).toMatchObject({ name: 'Timer', source: '// Original' });
 });
 
+it('preserves the catalog across toggles and detaches edited source', async () => {
+  const { stored, write } = setupDraftStorage();
+  await write({ type: 'save-draft', draft, store: 'builtin' });
+  const first = stored.get(key) as StoredPluginDraft;
+  await write({ type: 'save-draft', expected: first, draft: { ...draft, enabled: false } });
+  const second = stored.get(key) as StoredPluginDraft;
+  expect(second.store).toBe('builtin');
+  await write({ type: 'save-draft', expected: second, draft: { ...draft, source: '// edited' } });
+  expect(stored.get(key)).not.toHaveProperty('store');
+  expect(parsePluginDraftRequest({ channel: PLUGIN_DRAFT_CHANNEL, type: 'save-draft', draft,
+    store: 'https://example.com/catalog.json' })).toBeNull();
+});
+
 it('keeps an edited legacy draft when deletion targets its older snapshot', async () => {
   const { stored, write } = setupDraftStorage(draft);
 

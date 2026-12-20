@@ -45,7 +45,7 @@ export interface PluginCardAction {
 export interface PluginCard {
   pluginId: string;
   pluginName: string;
-  slot: 'metrics' | 'review';
+  slot: 'metrics' | 'review' | 'statistics';
   tone?: PluginCardTone;
   title: string;
   text: string;

@@ -21,11 +21,13 @@
     "check:all": "npm run typecheck && npm test -- --run && npm run test:browser -- --workers=1 && npm run build:firefox && npm run verify:builds"
   },
   "dependencies": {
+    "@jitl/quickjs-singlefile-browser-release-sync": "0.32.0",
     "@preact/signals": "2.11.3",
-    "@videojs/core": "10.5.0",
-    "@videojs/store": "10.5.0",
+    "@videojs/core": "10.10.0",
+    "@videojs/store": "10.10.0",
     "liquid-glass-react": "1.1.1",
-    "preact": "11.0.1"
+    "preact": "11.0.1",
+    "quickjs-emscripten-core": "0.32.0"
   },
   "devDependencies": {
     "@playwright/test": "1.64.1",

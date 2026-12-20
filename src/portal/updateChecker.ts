@@ -40,7 +40,11 @@ function parseVersionParts(raw: string): { nums: number[]; pre: boolean } | null
 
 export function isNewerVersion(installed: string, latestTag: string): boolean {
   // The Alpha 2 manifests used a four-part version to distinguish the preview.
-  const current = parseVersionParts(installed === '5.0.0.2' ? '5.0.0-alpha.2' : installed);
+  return isNewerPackageVersion(installed === '5.0.0.2' ? '5.0.0-alpha.2' : installed, latestTag);
+}
+
+export function isNewerPackageVersion(installed: string, latestTag: string): boolean {
+  const current = parseVersionParts(installed);
   const candidate = parseVersionParts(latestTag);
   if (!current || !candidate) return false;
   const maxLength = Math.max(current.nums.length, candidate.nums.length);

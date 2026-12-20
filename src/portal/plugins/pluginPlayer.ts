@@ -51,6 +51,7 @@ export function createPluginPlayer(
       paused: video.paused,
       ended: video.ended,
       playbackRate: video.playbackRate,
+      preferredRate: video.defaultPlaybackRate,
       volume: video.volume,
       muted: video.muted,
       zoom: ui.zoom,
@@ -76,10 +77,13 @@ export function createPluginPlayer(
     seekResetTimer = window.setTimeout(clearPendingSeek, 250);
     if (!command({ type: 'seek', seconds: start })) clearPendingSeek();
   }
+  function outsideLoop() {
+    return loop && (video.currentTime < loop.start - 0.02 || video.currentTime >= loop.end);
+  }
   function tick() {
     frame = 0;
     if (!loop || video.paused) return;
-    if (video.currentTime < loop.end - 0.05) clearPendingSeek();
+    if (!outsideLoop()) clearPendingSeek();
     else if (!video.seeking && !pendingSeek) requestLoopSeek(loop.start);
     frame = requestAnimationFrame(tick);
   }
@@ -92,7 +96,12 @@ export function createPluginPlayer(
     if (hadLoop) publishExtras();
   }
   video.addEventListener('emptied', stop, { signal: abort.signal });
-  video.addEventListener('seeked', clearPendingSeek, { signal: abort.signal });
+  video.addEventListener('seeked', () => {
+    // An unseekable clip can resolve every seek back to zero. Do not retry recursively.
+    if (pendingSeek && outsideLoop()) return stop();
+    clearPendingSeek();
+    if (loop && outsideLoop()) requestLoopSeek(loop.start);
+  }, { signal: abort.signal });
   const events = {
     timeupdate: 'player-time-changed', seeked: 'player-time-changed', ratechange: 'player-speed-changed',
     playing: 'player-playing', pause: 'player-paused', ended: 'player-ended',
