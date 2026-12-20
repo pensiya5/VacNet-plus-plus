@@ -41,16 +41,18 @@ const shortcuts: Partial<Record<string, ReviewShortcut>> = {
 
 const NON_REPEATING = new Set<ReviewShortcut>(['confirm', 'toggle-playback', 'fullscreen', 'toggle-mute', 'select-unclear']);
 
-export function getReviewShortcut(event: KeyboardEvent): ReviewShortcut | null {
+export function shortcutTarget(event: Event) {
+  return !event.composedPath().some(target => target instanceof Element && target.matches(INTERACTIVE));
+}
+
+export function getReviewShortcut(event: KeyboardEvent, mappings?: Readonly<Record<string, LiveMediaAction>>): ReviewShortcut | null {
   if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) {
     return null;
   }
-  if (event.composedPath().some((target) => target instanceof Element && target.matches(INTERACTIVE))) {
-    return null;
-  }
+  if (!shortcutTarget(event)) return null;
   if (/^[1-9]$/.test(event.key)) return event.repeat ? null : { slot: Number(event.key) };
   const digitCode = /^(?:Digit|Numpad)([1-9])$/.exec(event.code);
   if (digitCode) return event.repeat ? null : { slot: Number(digitCode[1]) };
-  const shortcut = shortcuts[event.code] ?? shortcuts[event.key] ?? shortcuts[event.key.toLowerCase()];
+  const shortcut = mappings?.[event.code] ?? shortcuts[event.code] ?? shortcuts[event.key] ?? shortcuts[event.key.toLowerCase()];
   return shortcut && NON_REPEATING.has(shortcut) && event.repeat ? null : shortcut ?? null;
 }

@@ -87,7 +87,7 @@ export function createReviewService(repository: StorageRepository) {
     const parsed = parseImport(text);
     if (!parsed.ok) return failure('invalid-import');
     if (parsed.value.historyOnly) return updateState(state => ({
-      ...state, history: parsed.value.history, historyRepeats: parsed.value.historyRepeats,
+      ...state, goalStreak: undefined, history: parsed.value.history, historyRepeats: parsed.value.historyRepeats,
     }));
     return runExclusive(async () => {
       try {
@@ -130,7 +130,7 @@ export function createReviewService(repository: StorageRepository) {
       const added = !previous && record.isRepeat ? 1 : 0;
       return { ...state, history, historyRepeats: state.historyRepeats + added };
     }),
-    clearHistory: () => updateState((state) => ({ ...state, history: [], historyRepeats: undefined })),
+    clearHistory: () => updateState((state) => ({ ...state, history: [], historyRepeats: undefined, goalStreak: undefined })),
     deletePreset: (expected: VerdictPreset) => updateState((state) => {
       const current = state.presets.find((preset) => preset.slot === expected.slot);
       if (!sameVerdictPreset(current, expected)) return 'invalid-preset';

@@ -1,3 +1,19 @@
+# 5.1.1 Plugin fixes, API v2 extensions, and store expansion
+
+TypeScript passed. Vitest passed 109 tests across 21 files. Playwright passed 63 local Chromium tests with two workers and `VACNET_STORE_TEST=1` against `node serve.mjs` in the separate plugin catalog checkout (`13` exported `.vacplugin` packages with `sha256` digests in `catalog.json`). Chrome MV3 (25 files) and Firefox MV3 (23 files, plugin sandbox excluded) passed build verification.
+
+Coverage added for: `card.input` focus stability across `card.text` updates, duplicate hotkey rejection with `<select>` rollback, `hold-slow-motion` ignoring `Alt+Shift`, explicit duplicate-ID error message, auto-disable retaining the last error reason, shared storage queue preventing orphan writes after delete/reset, multi-slot asset cleanup, full backup plugin export/import stripping `review.submit` and `media.frame`, `DailyGoal` raising target on the same day, rich markers + `getLoop` + extended `player.getState()`, SHA-256 verification for external pure-JS store packages, and installation of the two new store plugins (`auto-slow-mo` and `session-insights`). Live authenticated portal operation, non-CORS `replay-video.valve.net` audio playback, and Firefox runtime behavior remain outside local Chromium fixture checks.
+
+---
+
+# 5.1.0 Plugins Update
+
+TypeScript passed. Vitest passed 107 tests across 21 files. Playwright passed 61 local Chromium tests with two workers. Chrome MV3 (25 files) and Firefox MV3 (23 files) passed build verification. The Firefox build excludes the JavaScript sandbox.
+
+Plugin coverage includes all eleven store installations, Russian store search and narrow layout, timer display, filter settings, reset, import and export, migration of a 5.0 draft, permission denial, error filtering and automatic disabling. Tests use synthetic portal responses. The daily goal fixture covers installation, settings sync, local retries, completion, notification, reload, disabling and re-enabling. To test URL installation, run `node serve.mjs` in the private plugin checkout and set `VACNET_STORE_TEST=1` for the Chromium test named "installs eight review tools". The default test uses the offline catalog. A separate Russian Chromium fixture loaded Daily goal through the private loopback catalog and displayed 2/10 from two existing local reviews. No authenticated portal or Firefox runtime testing was performed.
+
+---
+
 # Shared views and project cleanup
 
 2026-12-13 · Windows · Local Chromium fixtures

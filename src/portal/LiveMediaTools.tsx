@@ -75,12 +75,14 @@ function sameDiscretePlayback(a: DiscretePlayback, b: DiscretePlayback) {
     && a.playbackRate === b.playbackRate && a.volume === b.volume && a.muted === b.muted;
 }
 
-export function LiveMediaTools({ review, liveState, triggerOverlay, panelOpen, onBindCommand }: {
+export function LiveMediaTools({ pluginExtras, review, liveState, triggerOverlay, panelOpen, onBindCommand, onBindUiState }: {
   liveState: LiveState;
   review: NativeReview;
   triggerOverlay?: HTMLElement;
   panelOpen: () => boolean;
+  pluginExtras?: import('@preact/signals').Signal<import('./plugins/pluginPlayer').PlayerExtras | undefined>;
   onBindCommand?: (runner: ((command: PluginPlayerCommand) => boolean) | undefined) => void;
+  onBindUiState?: (getter: (() => { zoom: 1 | 2; fullscreen: boolean }) | undefined) => void;
 }) {
   const { video, frame } = review;
   const locale = useSystemLocale();
@@ -116,6 +118,13 @@ export function LiveMediaTools({ review, liveState, triggerOverlay, panelOpen, o
   const preferenceRef = useRef<PlayerPreferences | undefined>(undefined);
   const panRef = useRef<PanOffset>(ZERO_PAN);
   const [zoomLevel, setZoomLevel] = useState<1 | 2>(() => state?.settings.player.zoom ?? 1);
+  const uiStateRef = useRef<{ zoom: 1 | 2; fullscreen: boolean }>({ zoom: zoomLevel, fullscreen });
+  uiStateRef.current = { zoom: zoomLevel, fullscreen };
+  useLayoutEffect(() => {
+    if (!onBindUiState) return;
+    onBindUiState(() => uiStateRef.current);
+    return () => onBindUiState(undefined);
+  }, [onBindUiState]);
   const keyboardAction = useRef<(event: KeyboardEvent) => void>(() => {});
   const runRef = useRef<(action: LiveMediaAction) => boolean>(() => false);
   const original = useRef({
@@ -456,6 +465,24 @@ export function LiveMediaTools({ review, liveState, triggerOverlay, panelOpen, o
   function run(action: LiveMediaAction) {
     if (!isCurrentNativeReview(review)) return false;
     if (action === 'toggle-playback' && startNativePlayback(review)) return true;
+    if (action === 'next-marker') {
+      const pluginMarkers = pluginExtras?.peek()?.markers ?? [];
+      if (pluginMarkers.length > 0 && ready && preferenceRef.current) {
+        const candidates: number[] = [];
+        const baseMarker = effectiveMarkerRef.current;
+        if (baseMarker !== undefined && Number.isFinite(baseMarker)) candidates.push(baseMarker);
+        for (const marker of pluginMarkers) {
+          if (Number.isFinite(marker.time) && !candidates.some((time) => Math.abs(time - marker.time) < 0.05)) {
+            candidates.push(marker.time);
+          }
+        }
+        candidates.sort((a, b) => a - b);
+        if (candidates.length > 0) {
+          const target = candidates.find((time) => time > video.currentTime + 0.15) ?? candidates[0]!;
+          return seekNativeVideo(review, player, target) !== undefined;
+        }
+      }
+    }
     const prefs = preferenceRef.current;
     return ready && prefs
       ? runNativePlayback(review, player, action, prefs, save, () => setFailed(true), effectiveMarkerRef.current)
@@ -466,7 +493,14 @@ export function LiveMediaTools({ review, liveState, triggerOverlay, panelOpen, o
   useLayoutEffect(() => {
     if (!onBindCommand) return;
     const runner = (command: PluginPlayerCommand) => {
+      if (!isCurrentNativeReview(review)) return false;
       switch (command.type) {
+        case 'seek':
+          return Number.isFinite(command.seconds) && seekNativeVideo(review, player, command.seconds) !== undefined;
+        case 'set-speed':
+          if (!PLAYBACK_RATES.includes(command.rate) || !preferenceRef.current) return false;
+          save({ rate: command.rate });
+          return true;
         case 'toggle-playback':
         case 'restart':
           return runRef.current(command.type);
@@ -500,7 +534,7 @@ export function LiveMediaTools({ review, liveState, triggerOverlay, panelOpen, o
       return;
     }
     if (panelOpen()) return;
-    const shortcut = getReviewShortcut(event);
+    const shortcut = getReviewShortcut(event, pluginExtras?.peek()?.hotkeys);
     if (typeof shortcut !== 'string' || shortcut === 'confirm' || shortcut === 'select-unclear' || !run(shortcut)) return;
     event.preventDefault();
     event.stopPropagation();
@@ -559,8 +593,19 @@ export function LiveMediaTools({ review, liveState, triggerOverlay, panelOpen, o
         } else {
           hoveringTriggerRef.current = false;
         }
+        const timeAtPointer = ratio * duration;
+        let previewText = hoverVideoTime(timeAtPointer);
+        const pluginMarkers = pluginExtras?.peek()?.markers ?? [];
+        for (const marker of pluginMarkers) {
+          if (!marker.label || marker.time > duration) continue;
+          const pmX = railInset + (marker.time / duration) * railWidth;
+          if (Math.abs(pointerX - pmX) <= 10) {
+            previewText = `${previewText} · ${marker.label}`;
+            break;
+          }
+        }
         syncTriggerBadgeDom();
-        setHoverPreview({ leftPx, arrowPx: pointerX - leftPx, text: hoverVideoTime(ratio * duration) });
+        setHoverPreview({ leftPx, arrowPx: pointerX - leftPx, text: previewText });
       }}
       onPointerLeave={() => {
         hoveringTriggerRef.current = false;
@@ -582,9 +627,37 @@ export function LiveMediaTools({ review, liveState, triggerOverlay, panelOpen, o
       <div className={live.rail} aria-hidden="true">
         <span ref={watchedRef} className={live.watched} />
         <span ref={playedRef} className={live.played} />
+        {pluginExtras?.value?.loop && duration > 0 && (
+          <span
+            className={live.pluginLoopRange}
+            style={{
+              left: `${Math.max(0, Math.min(100, pluginExtras.value.loop.start / max * 100))}%`,
+              width: `${Math.max(0, Math.min(100, (pluginExtras.value.loop.end - pluginExtras.value.loop.start) / max * 100))}%`,
+            }}
+          />
+        )}
         {displayMarker !== undefined && <span className={live.marker} style={{ left: displayMarker / max * 100 + '%' }} />}
         <span ref={thumbRef} className={live.thumb} />
       </div>
+      {!seekDisabled && Boolean(pluginExtras?.value?.markers.length) && (
+        <div className={live.pluginMarkerLayer}>
+          {pluginExtras?.value?.markers.filter(marker => marker.time <= max).map((marker, index) => (
+            <button
+              key={`${marker.pluginId}:${index}:${marker.time}`}
+              type="button"
+              className={live.pluginMarker}
+              data-color={marker.color ?? 'accent'}
+              style={{ left: marker.time / max * 100 + '%' }}
+              title={marker.label ? `${hoverVideoTime(marker.time)} · ${marker.label}` : hoverVideoTime(marker.time)}
+              aria-label={marker.label ? `${hoverVideoTime(marker.time)} · ${marker.label}` : hoverVideoTime(marker.time)}
+              onClick={(event) => {
+                event.stopPropagation();
+                if (isCurrentNativeReview(review)) seekNativeVideo(review, player, marker.time);
+              }}
+            />
+          ))}
+        </div>
+      )}
       <input ref={seekInputRef} type="range" min="0" max={max} step="any"
         disabled={seekDisabled} aria-label={t.seek}
         onInput={(event) => {
@@ -594,6 +667,12 @@ export function LiveMediaTools({ review, liveState, triggerOverlay, panelOpen, o
           input.valueAsNumber = next ?? Math.min(video.currentTime, max);
         }} />
     </div>
+    {Boolean(pluginExtras?.value?.buttons.length) && <div className={live.pluginMediaButtons}>
+      {pluginExtras?.value?.buttons.map(({ pluginId, name, key, label, active, title }) =>
+        <button type="button" aria-pressed={active !== undefined ? active : undefined}
+          title={title ?? (name + ' · ' + label)} key={pluginId + ':' + key}
+          onClick={() => pluginExtras.value?.click(pluginId, key)}>{label}</button>)}
+    </div>}
     <span ref={timeRef} className={live.time}>{'00:00 '}<span>/ {videoTime(duration)}</span></span>
     <div className={live.mediaControl} ref={soundRef} {...popupHandlers('volume')}>
       <button type="button" className={live.iconButton} aria-label={muted ? t.unmute : t.mute}

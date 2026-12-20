@@ -1,6 +1,7 @@
 import { failure, type Result } from '../domain/result';
 import type { StorageState } from '../storage/schema';
 import { isLiveReviewUrl, isPortalPageUrl, isSharedViewUrl } from './liveScope';
+import { fetchStoreFile, storeRequest } from './plugins/storeProtocol';
 import { parsePluginDraftRequest } from './plugins/pluginDrafts';
 import { parsePluginRuntimeRequest } from './plugins/pluginRuntimeProtocol';
 import { parseLiveRequest } from './reviewProtocol';
@@ -62,6 +63,8 @@ export function createBackgroundRouter({
     }
 
     if (writePluginDraft) {
+      const storeUrl = storeRequest(message);
+      if (storeUrl) return fetchStoreFile(storeUrl);
       const command = parsePluginDraftRequest(message);
       if (command) return writePluginDraft(command);
     }

@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <a href="package.json"><img src="docs/badges/source.svg" alt="Source 5.0.0"></a>
+  <a href="package.json"><img src="docs/badges/source.svg" alt="Source 5.1.0"></a>
   <a href="#installation"><img src="docs/badges/chromium.svg" alt="Chromium MV3"></a>
   <a href="#installation"><img src="docs/badges/firefox.svg" alt="Firefox MV3"></a>
   <a href="LICENSE"><img src="docs/badges/license.svg" alt="GPL-3.0"></a>
@@ -42,7 +42,7 @@
 | 🔁 **Repeat clips** | Check your previous answer. Enable Auto-verdict to fill it in when the same segment comes up again. |
 | 📊 **Statistics** | See today’s verdict distribution and active watch time for the session, excluding pauses, seeking and buffering. |
 | 🔎 **Metrics** | Open Developer metrics to inspect clip details, player status, the selected answer and the current submission step. |
-| 🧩 **Plugins** | Run the review timer, write a plugin in the editor or import a `.js` file in Chromium browsers. |
+| 🧩 **Plugins** | Install the review timer or video filters, write your own or import `.js` and `.vacplugin` files in Chromium browsers. |
 | 🔄 **Updates** | VacNet++ checks GitHub for new releases automatically. Use the button at the bottom left to check immediately. Install updates manually. |
 | 🌙 **Appearance** | Choose from six themes, switch between light and dark modes and toggle background snow. Hide your nickname before recording your screen. |
 
@@ -54,9 +54,15 @@ VacNet++ uses the first supported language in your browser preferences. It suppo
 
 ### Plugins
 
-To try the **Review timer** in Chrome, Edge or Brave, choose **Plugins → Paste example → Save and apply**. A card in **Developer metrics** shows time spent on the current clip, average review time and the number of completed reviews.
+In Chromium, open **Plugins → Store**. Search by name or category, review permissions and click **Install**. Choose from Magnifier, Hold Slow Motion, Auto Slow-Mo Trigger, Mouse Control, Sound Booster, Custom Hotkeys, Streamer Mode, Custom Background, Sound Pack, Daily goal, Session Insights, Review timer and Video filters.
 
-Plugins receive clip information and can activate enabled verdict controls. Only enable code you trust. Plugins are unavailable in Firefox. [Plugin guide](docs/plugins.md)
+All 13 packages work offline. To use the [private plugin repository](https://github.com/pensiya5/VacNet-plus-plus-plugins), run `node serve.mjs` in its checkout. Expand **Catalog URL** and click **Load from link** with the default `http://127.0.0.1:47815/catalog.json`. The store verifies versions, permissions and SHA-256 checksums for external pure-JS packages. No GitHub token is needed in the extension.
+
+Install **Plugins → Store → Statistics → Daily goal** to enable the flame. Set a target of 1–500 clips in the plugin settings or in **Statistics**. Disabling the plugin hides the card and flame and stops goal notifications. History and settings are preserved. The default is 10. Each distinct task with a local verdict counts once per local day. Bad clip reports are excluded. When notifications are enabled, in-page messages mark halfway and completion. A flame marks completion and the streak counts consecutive days. Clearing history resets the streak.
+
+After upgrading from 5.0, review the permissions of each existing plugin and save to run it. Code and data remain local. **Manage → Export** creates a `.vacplugin` package with optional settings. Full database backups also include plugin code and settings (stripping `review.submit` and `media.frame` on restore). Binary assets and private plugin data stay out of exports and backups.
+
+Submitting verdicts and capturing video frames require separate consent. Only enable code you trust. Plugins are unavailable in Firefox. [Plugin guide](docs/plugins.md)
 
 ## Screenshots
 
@@ -81,7 +87,7 @@ Captured on a local page with real CS2 footage, sample presets and example task 
 
 You need an account with access to the [VACNet portal](https://www.counter-strike.net/vacnet/clips) to review clips. VacNet++ cannot issue invitations.
 
-This guide covers version **5.0.0**. If only older releases are available, [build 5.0.0 from source](#build-from-source).
+This guide covers version **5.1.0**. If only older releases are available, [build 5.1.0 from source](#build-from-source).
 
 ### Chrome, Edge, Brave and other Chromium browsers
 
@@ -128,7 +134,7 @@ To create a preset, enable **Presets** in the top toolbar and click **+** beside
 ## Good to know
 
 - **History.** Only the last attempt for each task is stored. An entry counts toward daily statistics, but it does not confirm that the server accepted the verdict.
-- **Backups.** **Download clip history** saves history alone. **Download backup** also includes settings and presets. Use **Upload backup** to restore a JSON file. Restoring a full backup replaces current data and disables instant submission for imported presets.
+- **Backups.** **Download clip history** saves history alone. **Download backup** also includes settings, presets and plugins (excluding binary assets and private plugin data). Use **Upload backup** to restore a JSON file. Restoring a full backup replaces current data, disables instant submission for imported presets and strips sensitive permissions from imported plugins.
 - **Shared clips.** When the portal provides a clip link, click **Share** to copy it. The `/vacnet/view` page supports the player, themes and shortcuts. Verdict controls are disabled and viewing a shared clip leaves your history unchanged.
 - **Privacy.** VacNet++ uses the `storage` permission to keep settings, presets and history in your browser. Access to `replay-video.valve.net` lets it read WebM metadata including the clip date. Authentication parameters from video URLs are never stored.
 - **Update checks.** When you open the review page, VacNet++ checks GitHub for the latest release and caches the result for six hours.

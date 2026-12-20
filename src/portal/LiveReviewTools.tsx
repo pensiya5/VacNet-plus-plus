@@ -4,12 +4,14 @@ import { publicReplayUrl } from '../domain/clipMetadata';
 import { computeClipDeduplication, computeClipNovelty, sameSegment } from '../domain/history';
 import type { TaskFormat } from '../domain/task';
 import type { VerdictAnswer, VerdictPreset } from '../domain/verdict';
+import { storeCopy } from '../i18n/storeCopy';
 import { liveCopy } from '../i18n/liveCopy';
 import { messages, verdictGroupLabel, verdictLabel } from '../i18n/messages';
 import { useSystemLocale } from '../i18n/systemLocale';
 import type { ReviewAppearance } from '../storage/schema';
 import { requestLiveReview } from './browserReview';
 import { fitHeaderToolbar, observeMaskedNickname } from './headerChrome';
+import { DailyGoal, useGoal } from './plugins/DailyGoal';
 import { HistoryPanel } from './HistoryPanel';
 import { LiveGlass } from './LiveGlass';
 import { LiveIcon } from './LiveIcon';
@@ -55,6 +57,7 @@ function focusPanelControl(element: HTMLElement | null, block: ScrollLogicalPosi
 }
 
 export function LiveReviewTools({
+  pluginExtras,
   review,
   watchSession,
   toolbar,
@@ -65,12 +68,14 @@ export function LiveReviewTools({
   reviewCards,
   repeatCard,
   runPlayerCommand,
+  getPlayerUiState,
   onPanelChange,
   welcome,
   liveState,
   toolbarHost,
 }: {
   review: NativeReview;
+  pluginExtras?: import('@preact/signals').Signal<import('./plugins/pluginPlayer').PlayerExtras | undefined>;
   watchSession: { activeWatchSeconds: number };
   toolbar: HTMLElement;
   footer: HTMLElement;
@@ -80,6 +85,7 @@ export function LiveReviewTools({
   reviewCards?: HTMLElement;
   repeatCard?: HTMLElement;
   runPlayerCommand?: (command: PluginPlayerCommand) => boolean;
+  getPlayerUiState?: () => { zoom: 1 | 2; fullscreen: boolean };
   onPanelChange: (open: boolean) => void;
   welcome: ReviewWelcomeControls;
   liveState: LiveState;
@@ -94,6 +100,9 @@ export function LiveReviewTools({
   const [popover, setPopover] = useState<ToolbarPopover>();
   const [presetModal, setPresetModal] = useState<PresetModalState>();
   const { toasts, push: pushToast, dismiss: dismissToast } = useToasts(view.notifications);
+  const [streaming, setStreaming] = useState(false);
+  const blockedRef = useRef(false);
+  blockedRef.current = Boolean(panel || presetModal || popover || welcome.isOpen());
   const [panelMotion, setPanelMotion] = useState(false);
   const [pendingPresetSetting, setPendingPresetSetting] = useState<boolean>();
   const [notice, setNotice] = useState<'locked' | 'ready'>();
@@ -114,14 +123,22 @@ export function LiveReviewTools({
   const [mediaRevision, setMediaRevision] = useState(0);
   const [detailsRevision, setDetailsRevision] = useState(0);
   const [pluginSnapshot, setPluginSnapshot] = useState<PluginRuntimeSnapshot>({
-    statuses: {}, metricsCards: [], reviewCards: [], settingSchemas: {}, settingValues: {},
+    logs: [], statuses: {}, metricsCards: [], reviewCards: [], settingSchemas: {}, settingValues: {},
   });
+  const goal = useGoal(state, locale, pushToast, review.viewOnly ? undefined : pluginSnapshot.dailyGoal);
   const allowSyntheticConfirm = useRef(false);
   const allowSyntheticBadClip = useRef(false);
   const internalVerdictChange = useRef(false);
   const autoAppliedTaskKey = useRef<string | undefined>(undefined);
+  const notifyRef = useRef(pushToast);
+  notifyRef.current = pushToast;
   const pluginHostRef = useRef<ReturnType<typeof createPluginHost> | undefined>(undefined);
   const lastClipEmitKeyRef = useRef<string | undefined>(undefined);
+  const lastVerdictKeyRef = useRef<string | undefined>(undefined);
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const getPlayerUiStateRef = useRef(getPlayerUiState);
+  getPlayerUiStateRef.current = getPlayerUiState;
   const runPlayerCommandRef = useRef(runPlayerCommand);
   runPlayerCommandRef.current = runPlayerCommand;
   const applyAnswersRef = useRef<(format: TaskFormat, answers: readonly VerdictAnswer[], instant?: boolean) => boolean>(() => false);
@@ -160,6 +177,15 @@ export function LiveReviewTools({
     lastClipEmitKeyRef.current = undefined;
     const host = createPluginHost({
       review,
+      blocked: () => blockedRef.current,
+      onStream: value => { if (active) setStreaming(value); },
+      silent: storeCopy(locale).silent,
+      duplicate: storeCopy(locale).duplicate,
+      getWatch: () => ({ watchSeconds: watch.current(), sessionSeconds: watchSession.activeWatchSeconds + watch.current() }),
+      publish: extras => { if (pluginExtras) pluginExtras.value = extras; },
+      notify: text => notifyRef.current(text),
+      getHistory: () => stateRef.current?.history ?? [],
+      getPlayerUiState: () => getPlayerUiStateRef.current?.() ?? { zoom: 1, fullscreen: false },
       runPlayerCommand: (command) => runPlayerCommandRef.current?.(command) ?? false,
       applyReviewVerdicts: (format, answers, submit) => applyAnswersRef.current(format, answers, submit),
       confirmVerdict: () => triggerConfirmRef.current(),
@@ -215,16 +241,28 @@ export function LiveReviewTools({
   useEffect(() => {
     const selected = native && selectedNativeVerdict(review.verdictColumn);
     const confirm = !review.viewOnly && review.verdictColumn.querySelector<HTMLButtonElement>('#submitVerdictButton:not(:disabled):not([hidden]):not(.arming)');
+    const verdictPayload = {
+      format: native?.format,
+      selectedAnswers: selected?.answers ?? [],
+      confirmAvailable: Boolean(confirm),
+    };
+    const verdictKey = JSON.stringify(verdictPayload);
+    if (verdictKey !== lastVerdictKeyRef.current) {
+      lastVerdictKeyRef.current = verdictKey;
+      pluginHostRef.current?.emitEvent('verdict-changed', verdictPayload);
+    }
     pluginHostRef.current?.emitEvent('snapshot-changed', {
       snapshot: {
-        format: native?.format,
-        selectedAnswers: selected?.answers ?? [],
+        ...verdictPayload,
         decisionSeconds,
         submissionTick: readNativeSubmissionTick(review),
-        confirmAvailable: Boolean(confirm),
       },
     });
   }, [review, verdictRevision, decisionSeconds, native?.format]);
+
+  useEffect(() => {
+    pluginHostRef.current?.emitEvent('panel-changed', { panel: panel ?? null });
+  }, [panel, review]);
 
   function canEditVerdict() {
     return !review.viewOnly && binding.current.url === location.href && binding.current.marker === nativeTaskMarker(review)
@@ -276,9 +314,9 @@ export function LiveReviewTools({
   }, [locale, review]);
 
   useLayoutEffect(() => {
-    if (!themeLoaded || !view.mask) return;
+    if (!themeLoaded || (!view.mask && !streaming)) return;
     return observeMaskedNickname(review.header, copy.reviewer);
-  }, [review, themeLoaded, view.mask, copy.reviewer]);
+  }, [review, themeLoaded, view.mask, streaming, copy.reviewer]);
 
   useLayoutEffect(() => {
     const nav = toolbar.querySelector('nav');
@@ -334,6 +372,7 @@ export function LiveReviewTools({
     const onVerdictChange = () => {
       if (!internalVerdictChange.current) autoAppliedTaskKey.current = currentRepeatTaskKeyRef.current;
       invalidatePreset();
+      refresh((value) => value + 1);
     };
     const onVerdictClick = (event: MouseEvent) => {
       if (event.target instanceof Element && event.target.closest('#backbutton')) {
@@ -554,16 +593,19 @@ export function LiveReviewTools({
   }
   const hasSelection = review.verdictColumn.querySelector('.verdictbuttons input:checked') !== null;
   const currentSelection = hasSelection ? selectedNativeVerdict(review.verdictColumn) : undefined;
+  // The portal preselects "Unclear" for all four categories. Manual edits are tracked by autoAppliedTaskKey.
+  const legacyDefaults = currentSelection?.format === 'legacy'
+    && currentSelection.answers.every(({ verdictId }) => verdictId === 'unclear');
   const previousApplied = Boolean(
     previous?.answers?.length
     && currentSelection?.answers.length === previous.answers.length
     && previous.answers.every((item) => currentSelection.answers.some((cur) => cur.groupId === item.groupId && cur.verdictId === item.verdictId)),
   );
-  const showRepeatCard = Boolean(repeatCard && !panel && previous?.answers?.length);
+  const showRepeatCard = Boolean(!streaming && repeatCard && !panel && previous?.answers?.length);
 
   useEffect(() => {
     if (!view.repeat || !previous?.answers || !currentRepeatTaskKey || autoAppliedTaskKey.current === currentRepeatTaskKey) return;
-    if (panel || presetModal || hasSelection || siteDialogIsOpen(review) || !canEditVerdict()) return;
+    if (panel || presetModal || (hasSelection && !legacyDefaults) || siteDialogIsOpen(review) || !canEditVerdict()) return;
     internalVerdictChange.current = true;
     try {
       if (applyNativePreset(review.verdictColumn, previous.taskFormat, previous.answers)) {
@@ -573,7 +615,7 @@ export function LiveReviewTools({
     } finally {
       internalVerdictChange.current = false;
     }
-  }, [view.repeat, previous, currentRepeatTaskKey, panel, presetModal, hasSelection, verdictRevision, review]);
+  }, [view.repeat, previous, currentRepeatTaskKey, panel, presetModal, hasSelection, legacyDefaults, verdictRevision, review]);
 
   useLayoutEffect(() => {
     const open = panel !== undefined;
@@ -832,8 +874,8 @@ export function LiveReviewTools({
             <LiveIcon name="presets" />
           </button>}
           <button type="button" className={live.toolbarButton} aria-label={copy.nickname} title={copy.nicknameHint}
-            aria-pressed={view.mask} disabled={!state} onClick={() => toggleLayout('mask')}>
-            <LiveIcon name={view.mask ? 'identityHidden' : 'identity'} />
+            aria-pressed={view.mask || streaming} disabled={!state || streaming} onClick={() => toggleLayout('mask')}>
+            <LiveIcon name={view.mask || streaming ? 'identityHidden' : 'identity'} />
           </button>
           {!review.viewOnly && <button type="button" className={live.toolbarButton} aria-label={copy.repeat} title={copy.repeatHint}
             aria-pressed={view.repeat} disabled={!state} onClick={() => toggleLayout('repeat')}>
@@ -883,7 +925,7 @@ export function LiveReviewTools({
               aria-expanded={panel === name}
               aria-current={panel === name ? 'page' : undefined}
               onClick={(event) => choosePanel(name, event.currentTarget, event.detail > 0)}>
-              {label}
+              {label}{name === 'statistics' && goal?.done && <span aria-hidden="true"> 🔥</span>}
             </button>
           ))}
         </nav>
@@ -973,10 +1015,10 @@ export function LiveReviewTools({
       repeatCard,
     )}
 
-    {reviewCards && !panel && pluginSnapshot.reviewCards.length > 0 && createPortal(
+    {!streaming && reviewCards && !panel && pluginSnapshot.reviewCards.length > 0 && createPortal(
       <div className={styles.portal + ' ' + live.reviewCardsRoot} lang={locale} {...theme.attributes}>
         <PluginCards cards={pluginSnapshot.reviewCards} variant="review"
-          onAction={(id, key) => pluginHostRef.current?.triggerCardAction(id, key)} />
+          onAction={(id, key, input) => pluginHostRef.current?.triggerCardAction(id, key, input)} />
       </div>,
       reviewCards,
     )}
@@ -998,17 +1040,23 @@ export function LiveReviewTools({
           {storageError && <p className={styles.error} role="alert">{t.storageError}</p>}
           {backupError && panel === 'history' && <p className={styles.error} role="alert">{t.invalidBackup}</p>}
           {!state && !storageError && ['history', 'statistics'].includes(panel) && <p className={styles.muted}>{t.loading}</p>}
-          {panel === 'history' && (state || storageError) && <HistoryPanel locale={locale} header={header} state={state} onMutate={mutate}
+          {streaming && (panel === 'metrics' || panel === 'history') && <p>{storeCopy(locale).streamInfo}</p>}
+          {!streaming && panel === 'history' && (state || storageError) && <HistoryPanel locale={locale} header={header} state={state} onMutate={mutate}
             totalReviewed={totalReviewed} />}
+          {panel === 'statistics' && goal && <DailyGoal locale={locale} progress={goal}
+            onSave={target => void pluginHostRef.current?.updateSettingValue('daily-goal', 'target', target)} />}
           {panel === 'statistics' && state && <LiveStatistics locale={locale} history={state.history}
             sessionTime={watchSession.activeWatchSeconds + watch.current()} />}
-          {panel === 'metrics' && <LiveMetrics locale={locale} review={review} header={header} decisionSeconds={decisionSeconds}
+          {!streaming && panel === 'metrics' && <LiveMetrics locale={locale} review={review} header={header} decisionSeconds={decisionSeconds}
             clipDate={webmDate.formatted} eventTime={webmDate.eventTime} pluginCards={pluginSnapshot.metricsCards}
-            onCardAction={(id, key) => pluginHostRef.current?.triggerCardAction(id, key)}
+            onCardAction={(id, key, input) => pluginHostRef.current?.triggerCardAction(id, key, input)}
             onCopied={(ok) => pushToast(ok ? copy.copied : copy.copyFailed)} />}
-          {panel === 'plugins' && <LivePluginDrafts locale={locale} statuses={pluginSnapshot.statuses}
+          {panel === 'plugins' && <LivePluginDrafts locale={locale}
+            onPreviewSound={(slot) => pluginHostRef.current?.previewSound(slot)}
+            logs={pluginSnapshot.logs} onClearLogs={() => pluginHostRef.current?.clearLogs()}
+            onRestart={id => pluginHostRef.current?.restart(id)} statuses={pluginSnapshot.statuses}
             settingSchemas={pluginSnapshot.settingSchemas} settingValues={pluginSnapshot.settingValues}
-            onUpdateSetting={(id, key, value) => void pluginHostRef.current?.updateSettingValue(id, key, value)} />}
+            onUpdateSetting={(id, key, value) => pluginHostRef.current?.updateSettingValue(id, key, value) ?? Promise.resolve(false)} />}
           {panel === 'themes' && <LiveThemeManager
             locale={locale}
             appearance={view}

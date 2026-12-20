@@ -33,7 +33,7 @@ export function LiveMetrics({
   clipDate?: string;
   eventTime?: number;
   pluginCards?: readonly PluginCard[];
-  onCardAction?: (pluginId: string, key: string) => void;
+  onCardAction?: (pluginId: string, key: string, input?: string) => void;
   onCopied?: (ok: boolean) => void;
 }) {
   const t = messages[locale];
@@ -136,7 +136,7 @@ export function LiveMetrics({
       onClick={() => void copyMetrics()} title={copy.copyMetricsHint} aria-label={copy.copyMetrics}>
       <LiveIcon name="copy" />
     </button>, header)}
-    <PluginCards cards={pluginCards} variant="metrics" onAction={(pluginId, key) => onCardAction?.(pluginId, key)} />
+    <PluginCards cards={pluginCards} variant="metrics" onAction={(pluginId, key, input) => onCardAction?.(pluginId, key, input)} />
     {copied !== undefined && <p className={copied ? styles.muted : styles.error} role="status">{copied ? copy.copied : copy.copyFailed}</p>}
     {sections.map(({ title, rows }) => <section key={title}>
       <h3>{title}</h3>

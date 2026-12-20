@@ -167,3 +167,36 @@ it('requires fresh per-slot consent after restore without changing the saved bac
   } });
   expect(JSON.parse(backup).presets[0].instantSubmit).toBe(true);
 });
+
+it('backs up plugins with settings and strips sensitive permissions on restore', () => {
+  const state = defaultStorageState();
+  const plugins = [{
+    draft: {
+      id: 'analyzer',
+      name: 'Analyzer',
+      version: '1.0.0',
+      apiVersion: 2 as const,
+      permissions: ['clip.read', 'review.submit', 'media.frame'] as const,
+      source: '// code',
+      enabled: true,
+    },
+    settings: { threshold: 80 },
+  }];
+  const exported = exportStorageState(state, plugins as unknown as Parameters<typeof exportStorageState>[1]);
+  const restored = parseImport(exported);
+  expect(restored.ok).toBe(true);
+  if (restored.ok) {
+    expect(restored.value.plugins).toEqual([{
+      draft: {
+        id: 'analyzer',
+        name: 'Analyzer',
+        version: '1.0.0',
+        apiVersion: 2,
+        permissions: ['clip.read'],
+        source: '// code',
+        enabled: false,
+      },
+      settings: { threshold: 80 },
+    }]);
+  }
+});

@@ -1,5 +1,8 @@
 import { failure, success, type Result } from '../domain/result';
 import { DEFAULT_PLAYER_PREFERENCES } from '../player/playerState';
+import { isPluginDraft, MAX_PLUGINS, validSettings, type PluginDraft } from '../portal/plugins/pluginDrafts';
+import { SENSITIVE_PERMISSIONS } from '../portal/plugins/pluginPermissions';
+import type { PluginSettingValue } from '../portal/plugins/pluginTypes';
 import { migrateState } from './migrations';
 import { readHistoryV4 } from './historyV4';
 import { defaultStorageState, type StorageState } from './schema';
@@ -10,12 +13,55 @@ const MAX_EXTRA_BACKUP_BYTES = 2 * 1024 * 1024;
 const STANDARD_ENTRY_BYTES = 1024;
 const encoder = new TextEncoder();
 
+export interface BackupPluginEntry {
+  draft: PluginDraft;
+  settings?: Record<string, PluginSettingValue>;
+}
+
 type ImportError =
   | { code: 'too-large'; message: string }
   | { code: 'invalid-json'; message: string }
   | { code: 'invalid-data'; message: string };
 
-export function parseImport(text: string): Result<StorageState & { historyOnly?: true }, ImportError> {
+function parseBackupPlugins(raw: unknown): Result<BackupPluginEntry[] | undefined, ImportError> {
+  if (raw === undefined) return success(undefined);
+  if (!Array.isArray(raw) || raw.length > MAX_PLUGINS) {
+    return failure({ code: 'invalid-data', message: 'Invalid plugins list in backup.' });
+  }
+  const seen = new Set<string>();
+  const plugins: BackupPluginEntry[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      return failure({ code: 'invalid-data', message: 'Invalid plugin entry in backup.' });
+    }
+    const candidate = item as Record<string, unknown>;
+    if (!isPluginDraft(candidate.draft) || seen.has(candidate.draft.id)) {
+      return failure({ code: 'invalid-data', message: 'Invalid plugin draft in backup.' });
+    }
+    if (candidate.settings !== undefined && !validSettings(candidate.settings)) {
+      return failure({ code: 'invalid-data', message: 'Invalid plugin settings in backup.' });
+    }
+    seen.add(candidate.draft.id);
+    const { id, name, version, source, enabled, author, description, apiVersion, permissions } = candidate.draft;
+    const hadSensitive = Boolean(permissions?.some((grant) => SENSITIVE_PERMISSIONS.includes(grant)));
+    const safePermissions = permissions?.filter((grant) => !SENSITIVE_PERMISSIONS.includes(grant));
+    const sanitizedDraft: PluginDraft = {
+      id, name, version, source,
+      ...(author !== undefined ? { author } : {}),
+      ...(description !== undefined ? { description } : {}),
+      ...(apiVersion !== undefined ? { apiVersion } : {}),
+      ...(safePermissions !== undefined ? { permissions: safePermissions } : {}),
+      enabled: hadSensitive ? false : (enabled ?? true),
+    };
+    plugins.push({
+      draft: sanitizedDraft,
+      ...(candidate.settings !== undefined ? { settings: { ...candidate.settings } } : {}),
+    });
+  }
+  return success(plugins);
+}
+
+export function parseImport(text: string): Result<StorageState & { historyOnly?: true; plugins?: BackupPluginEntry[] }, ImportError> {
   if (text.length > MAX_IMPORT_BYTES || encoder.encode(text).byteLength > MAX_IMPORT_BYTES) {
     return failure({ code: 'too-large', message: 'Import exceeds the 4 MiB file limit.' });
   }
@@ -37,6 +83,8 @@ export function parseImport(text: string): Result<StorageState & { historyOnly?:
   }
   const migrated = migrateState(input);
   if (!migrated.ok) return failure({ code: 'invalid-data', message: migrated.error.message });
+  const parsedPlugins = parseBackupPlugins('plugins' in input ? input.plugins : undefined);
+  if (!parsedPlugins.ok) return parsedPlugins;
   try {
     const { history, presets, settings } = migrated.value;
     // Updating ordinary player settings must leave the extra-data budget unchanged.
@@ -57,9 +105,10 @@ export function parseImport(text: string): Result<StorageState & { historyOnly?:
     ...migrated.value,
     settings: { ...migrated.value.settings, instantSubmit: false },
     presets: migrated.value.presets.map((preset) => ({ ...preset, instantSubmit: false })),
+    ...(parsedPlugins.value !== undefined ? { plugins: parsedPlugins.value } : {}),
   });
 }
 
-export function exportStorageState(state: StorageState): string {
-  return JSON.stringify(state);
+export function exportStorageState(state: StorageState, plugins?: readonly BackupPluginEntry[]): string {
+  return JSON.stringify(plugins !== undefined ? { ...state, plugins } : state);
 }

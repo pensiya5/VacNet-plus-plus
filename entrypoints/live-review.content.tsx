@@ -5,6 +5,8 @@ import { readInitialLiveSnapshot, startBootCloak } from '../src/portal/bootAppea
 import { LIVE_REVIEW_URL, SHARED_VIEW_PREFIX, isLiveReviewUrl } from '../src/portal/liveScope';
 import { LiveMediaTools } from '../src/portal/LiveMediaTools';
 import { LiveReviewAppearance } from '../src/portal/LiveReviewAppearance';
+import { signal } from '@preact/signals';
+import type { PlayerExtras } from '../src/portal/plugins/pluginPlayer';
 import { LiveReviewTools } from '../src/portal/LiveReviewTools';
 import hostStyles from '../src/portal/live-site.css?inline';
 import liveStyles from '../src/portal/live.module.css?inline';
@@ -58,6 +60,7 @@ export default defineContentScript({
 
       let panelOpen = false;
       let runPlayerCommand: ((command: PluginPlayerCommand) => boolean) | undefined;
+      let getUiState: (() => { zoom: 1 | 2; fullscreen: boolean }) | undefined;
       const [snapshot, controls, trigger, toolbar, footer, presets, right, verdictGlass, overlay, reviewCards, repeatCard] = await Promise.all([
         initialSnapshotPromise,
         createShadowRootUi(surfaceContext, {
@@ -142,9 +145,12 @@ export default defineContentScript({
         review.layout.toggleAttribute('data-vacnet-presets-on', !review.viewOnly && snapshot.presetsEnabled);
       }
 
+      const pluginExtras = signal<PlayerExtras>();
       const onPanelChange = (open: boolean) => { panelOpen = open; };
       const onBindCommand = (runner: typeof runPlayerCommand) => { runPlayerCommand = runner; };
+      const onBindUiState = (getter: typeof getUiState) => { getUiState = getter; };
       const runCommand = (command: PluginPlayerCommand) => runPlayerCommand?.(command) ?? false;
+      const getPlayerUiState = () => getUiState?.() ?? { zoom: 1 as const, fullscreen: false };
 
       dispose = () => {
         render(null, appearanceRoot);
@@ -161,14 +167,14 @@ export default defineContentScript({
 
       // One state subscription drives all Shadow DOM surfaces for the lifetime of the task.
       render(<LiveReviewAppearance initialSnapshot={snapshot} renderReview={(liveState, welcome) => <>
-        {createPortal(<LiveMediaTools review={review} liveState={liveState}
+        {createPortal(<LiveMediaTools pluginExtras={pluginExtras} review={review} liveState={liveState}
           triggerOverlay={trigger.uiContainer}
-          panelOpen={() => panelOpen || welcome.isOpen()} onBindCommand={onBindCommand} />, controls.uiContainer)}
-        {createPortal(<LiveReviewTools review={review} liveState={liveState} watchSession={watchSession}
+          panelOpen={() => panelOpen || welcome.isOpen()} onBindCommand={onBindCommand} onBindUiState={onBindUiState} />, controls.uiContainer)}
+        {createPortal(<LiveReviewTools pluginExtras={pluginExtras} review={review} liveState={liveState} watchSession={watchSession}
           toolbar={toolbar.uiContainer} toolbarHost={toolbar.shadowHost} footer={footer.uiContainer}
           overlay={reviewOverlayRoot} verdictGlass={verdictGlass.uiContainer} presetColumn={presets.uiContainer}
           reviewCards={!import.meta.env.FIREFOX ? reviewCards.uiContainer : undefined}
-          repeatCard={repeatCard.uiContainer} runPlayerCommand={runCommand}
+          repeatCard={repeatCard.uiContainer} runPlayerCommand={runCommand} getPlayerUiState={getPlayerUiState}
           onPanelChange={onPanelChange} welcome={welcome} />, right.uiContainer)}
       </>} />, appearanceRoot);
       boot.finish();

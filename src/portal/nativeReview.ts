@@ -522,6 +522,8 @@ const SEEK_ACTIONS = new Set<LiveMediaAction>([
 ]);
 
 export type PluginPlayerCommand =
+  | { type: 'seek'; seconds: number }
+  | { type: 'set-speed'; rate: number }
   | { type: 'toggle-playback' | 'restart' | 'toggle-zoom' | 'jump-to-event' }
   | { type: 'change-speed'; direction: -1 | 1 }
   | { type: 'step'; direction: -1 | 1 };

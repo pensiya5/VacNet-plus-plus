@@ -184,7 +184,8 @@ vacnet-live-presets { display: none; }
 }
 [data-vacnet-review] .verdicts-container { accent-color: var(--vacnet-live-accent); }
 /* Keep the answers next to the instructions even when the video is much taller. */
-[data-vacnet-review]:not([data-vacnet-tools-open], [data-vacnet-presets-on]) > .verdict-column[data-vacnet-format] {
+[data-vacnet-review]:not([data-vacnet-tools-open], [data-vacnet-presets-on]) > .verdict-column[data-vacnet-format],
+[data-vacnet-review][data-vacnet-streaming]:not([data-vacnet-tools-open]) > .verdict-column[data-vacnet-format] {
   align-self: flex-start;
   height: fit-content;
   justify-content: flex-start;
@@ -200,7 +201,14 @@ vacnet-live-presets { display: none; }
   justify-content: flex-end;
 }
 [data-vacnet-review] .submitbuttons .backbutton { margin-inline-end: 4px; }
-[data-vacnet-review] .submitbuttons:has(button:not([hidden])) { margin-bottom: var(--review-space); }
+[data-vacnet-review]:not([data-vacnet-streaming]) .submitbuttons:has(button:not([hidden])) { margin-bottom: var(--review-space); }
+/* Streamer mode keeps header controls in place but frees the space below the verdict. */
+body:has([data-vacnet-streaming]) :is(#detailsModalContent, .PageHeader .right p, .panel-clipcount, .PageHeader .ClipCount) {
+  visibility: hidden !important;
+}
+body:has([data-vacnet-streaming]) .PageHeader .right p a[href*="/oauth/logout"] { visibility: visible !important; }
+[data-vacnet-review][data-vacnet-streaming] :is(.vacnet-clip-details, .vacnet-reviewed-total) { display: none; }
+[data-vacnet-review][data-vacnet-streaming] .submitbuttons:not(:has(button:not([hidden]))) { margin-top: 0; }
 [data-vacnet-review] .submitbuttons :is(.backbutton, .submitverdictbutton) {
   box-sizing: border-box;
   width: auto;
@@ -378,6 +386,7 @@ body:has([data-vacnet-review]:where([data-vacnet-theme]:not([data-vacnet-theme="
   color-scheme: dark;
 }
 body:has([data-vacnet-review]) .PageBackground { z-index: -1; }
+body:has([data-vacnet-review]):has(> [data-vacnet-background]) { isolation: isolate; }
 body:has([data-vacnet-review]:where([data-vacnet-light], [data-vacnet-theme]:not([data-vacnet-theme="native"]))) :is(.PageBackground, .footer-container, [data-vacnet-header]) {
   background: var(--vacnet-live-page);
   border-color: var(--vacnet-live-border);
@@ -713,8 +722,9 @@ vacnet-live-verdict-glass { display: none; }
   padding-top: var(--review-space);
   border-top: 1px solid color-mix(in srgb, var(--vacnet-live-border) 75%, transparent);
 }
-[data-vacnet-review] :is(.vacnet-clip-details[hidden], .vacnet-clip-details [hidden]) { display: none; }
+[data-vacnet-review] :is(.vacnet-clip-details[hidden], .vacnet-clip-details [hidden], .vacnet-reviewed-total[hidden]) { display: none; }
 [data-vacnet-review] .vacnet-reviewed-total {
+  order: 3;
   margin: clamp(12px, .9vw, 20px) 0 0;
   text-align: center;
   color: var(--vacnet-live-text);
@@ -737,7 +747,7 @@ vacnet-live-verdict-glass { display: none; }
   line-height: 1.35;
 }
 @media (min-width: 961px) and (max-height: 920px) {
-  [data-vacnet-review] .vacnet-clip-details:has(.vacnet-reviewed-total:not([hidden])) dl { row-gap: 4px; }
+  [data-vacnet-review] .vacnet-clip-details:has(+ .vacnet-reviewed-total:not([hidden])) dl { row-gap: 4px; }
 }
 [data-vacnet-review] .vacnet-clip-details dt { color: var(--vacnet-live-muted); }
 [data-vacnet-review] .vacnet-clip-details dd {

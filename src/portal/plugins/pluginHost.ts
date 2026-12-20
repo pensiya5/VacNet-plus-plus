@@ -1,3 +1,5 @@
+import { isGoal } from '../../domain/dailyGoal';
+import { localDay, type HistoryRecord } from '../../domain/history';
 import { browser } from 'wxt/browser';
 import { isPublishedMatchId, isPublishedTaskId, REVIEW_VERDICT_GROUPS, type TaskFormat } from '../../domain/task';
 import { matchesVerdictGroups, VERDICT_IDS, type VerdictAnswer, type VerdictId } from '../../domain/verdict';
@@ -5,15 +7,25 @@ import { formatClipTimestamp, isValidClipTimestamp } from '../../domain/webmMeta
 import { isExtensionContextValid, listenStorageChanges, sendRuntimeMessage } from '../browserReview';
 import { displayMediaUrl, MATCH_ID_LABELS, nativeVerdictFields, readPublishedDetails, resolveClipEventTime, TASK_ID_LABELS, type NativeReview, type PluginPlayerCommand } from '../nativeReview';
 import { isStoredPluginDraft, PLUGIN_DRAFT_PREFIX, PLUGIN_SETTINGS_PREFIX, type StoredPluginDraft } from './pluginDrafts';
+import { startTool } from './reviewTools';
+import { toolIds } from './pluginPermissions';
+import { createPluginPlayer, type PlayerExtras } from './pluginPlayer';
+import { allowedEvent, type Permission } from './pluginPermissions';
+import { PLUGIN_DRAFT_CHANNEL } from './pluginDrafts';
 import { PLUGIN_RUNTIME_CHANNEL } from './pluginRuntimeProtocol';
 import {
-  MAX_CARD_ACTIONS, MAX_CARD_BARS, MAX_PLUGIN_CSS_BYTES, MAX_PLUGIN_SETTINGS, PLUGIN_SETTING_KEY_PATTERN, PLUGIN_STATE_EVENTS,
-  type PluginCard, type PluginCardAction, type PluginCardBar, type PluginClipPayload,
-  type PluginDeduplicationStatus, type PluginEventName, type PluginRuntimeStatus,
+  MAX_CARD_ACTIONS, MAX_CARD_BARS, MAX_CARD_ROWS, MAX_PLUGIN_CSS_BYTES, MAX_PLUGIN_SETTINGS,
+  PLUGIN_SETTING_KEY_PATTERN, PLUGIN_STATE_EVENTS,
+  type PluginCard, type PluginCardAction, type PluginCardBar, type PluginCardRow, type PluginCardTone,
+  type PluginClipPayload, type PluginDeduplicationStatus, type PluginEventName, type PluginRuntimeStatus,
   type PluginSettingField, type PluginSettingValue,
 } from './pluginTypes';
 
+export interface PluginLog { id: string; time: number; text: string; error: boolean }
+
 export interface PluginRuntimeSnapshot {
+  dailyGoal?: number;
+  logs: readonly PluginLog[];
   statuses: Record<string, PluginRuntimeStatus>;
   metricsCards: readonly PluginCard[];
   reviewCards: readonly PluginCard[];
@@ -23,6 +35,15 @@ export interface PluginRuntimeSnapshot {
 
 interface HostBridge {
   review: NativeReview;
+  blocked: () => boolean;
+  onStream: (value: boolean) => void;
+  silent: string;
+  duplicate: string;
+  getWatch: () => { watchSeconds: number; sessionSeconds: number };
+  getHistory: () => readonly HistoryRecord[];
+  getPlayerUiState: () => { zoom: 1 | 2; fullscreen: boolean };
+  publish: (extras: PlayerExtras) => void;
+  notify: (text: string) => void;
   runPlayerCommand: (command: PluginPlayerCommand) => boolean;
   applyReviewVerdicts: (format: TaskFormat, answers: VerdictAnswer[], submit: boolean) => boolean;
   confirmVerdict: () => boolean;
@@ -86,11 +107,24 @@ export function sanitizePluginCss(raw: unknown): string | null {
   return cleaned.trim() ? cleaned : null;
 }
 
+const CARD_TONES = new Set<PluginCardTone>(['info', 'warn', 'danger', 'success']);
+
 function sanitizeCard(pluginId: string, pluginName: string, raw: unknown): PluginCard | null {
   if (!isObject(raw)) return null;
   const slot: 'metrics' | 'review' = raw.slot === 'review' ? 'review' : 'metrics';
+  const tone = typeof raw.tone === 'string' && CARD_TONES.has(raw.tone as PluginCardTone)
+    ? raw.tone as PluginCardTone : undefined;
   const title = typeof raw.title === 'string' && raw.title.trim() ? raw.title.trim().slice(0, 120) : pluginName;
   const text = typeof raw.text === 'string' ? raw.text.slice(0, 2_000) : '';
+  const rows: PluginCardRow[] = [];
+  if (Array.isArray(raw.rows)) {
+    for (const entry of raw.rows.slice(0, MAX_CARD_ROWS)) {
+      if (!isObject(entry) || typeof entry.label !== 'string' || (typeof entry.value !== 'string' && typeof entry.value !== 'number')) continue;
+      const label = entry.label.trim().slice(0, 60);
+      const value = String(entry.value).slice(0, 160);
+      if (label) rows.push({ label, value });
+    }
+  }
   const bars: PluginCardBar[] = [];
   if (Array.isArray(raw.bars)) {
     for (const entry of raw.bars.slice(0, MAX_CARD_BARS)) {
@@ -112,15 +146,36 @@ function sanitizeCard(pluginId: string, pluginName: string, raw: unknown): Plugi
       if (!isObject(entry) || typeof entry.key !== 'string' || typeof entry.label !== 'string') continue;
       const key = entry.key.trim().slice(0, 40);
       const label = entry.label.trim().slice(0, 40);
-      if (key && label && !actions.some((existing) => existing.key === key)) actions.push({ key, label });
+      const actionTitle = typeof entry.title === 'string' && entry.title.trim() ? entry.title.trim().slice(0, 120) : undefined;
+      const active = typeof entry.active === 'boolean' ? entry.active : undefined;
+      if (key && label && !actions.some((existing) => existing.key === key)) {
+        actions.push({
+          key,
+          label,
+          ...(active !== undefined ? { active } : {}),
+          ...(actionTitle ? { title: actionTitle } : {}),
+        });
+      }
     }
   }
   return {
     pluginId,
     pluginName,
     slot,
+    ...(tone ? { tone } : {}),
     title,
     text,
+    ...(rows.length ? { rows } : {}),
+    ...(isObject(raw.input) && typeof raw.input.label === 'string'
+      ? { input: {
+        ...(typeof raw.input.id === 'string' && raw.input.id.trim() ? { id: raw.input.id.trim().slice(0, 40) } : {}),
+        label: raw.input.label.slice(0, 80),
+        ...(typeof raw.input.placeholder === 'string' ? { placeholder: raw.input.placeholder.slice(0, 120) } : {}),
+        maxLength: typeof raw.input.maxLength === 'number' && Number.isInteger(raw.input.maxLength)
+          ? Math.max(1, Math.min(500, raw.input.maxLength)) : 500,
+        value: typeof raw.input.value === 'string' ? raw.input.value.slice(0, 500) : '',
+        ...(raw.input.multiline === true ? { multiline: true } : {}),
+      } } : {}),
     ...(bars.length ? { bars } : {}),
     ...(progress ? { progress } : {}),
     ...(actions.length ? { actions } : {}),
@@ -158,9 +213,45 @@ function sanitizeSettingSchema(raw: unknown): PluginSettingField[] | null {
         fields.push({ key: item.key, type: 'number', label, default: def, ...(min !== undefined ? { min } : {}), ...(max !== undefined ? { max } : {}) });
         break;
       }
+      case 'range': {
+        const rawMin = typeof item.min === 'number' && Number.isFinite(item.min) ? item.min : 0;
+        const rawMax = typeof item.max === 'number' && Number.isFinite(item.max) ? item.max : 100;
+        const min = Math.min(rawMin, rawMax);
+        const max = Math.max(rawMin, rawMax);
+        const step = typeof item.step === 'number' && Number.isFinite(item.step) && item.step > 0 ? item.step : undefined;
+        const unit = typeof item.unit === 'string' && item.unit.trim() ? item.unit.trim().slice(0, 12) : undefined;
+        let def = typeof item.default === 'number' && Number.isFinite(item.default) ? item.default : min;
+        def = Math.max(min, Math.min(max, def));
+        fields.push({
+          key: item.key, type: 'range', label, default: def, min, max,
+          ...(step !== undefined ? { step } : {}),
+          ...(unit ? { unit } : {}),
+        });
+        break;
+      }
+      case 'hotkey': {
+        const def = typeof item.default === 'string' && /^[A-Z]$/.test(item.default.toUpperCase())
+          ? item.default.toUpperCase() : 'P';
+        fields.push({ key: item.key, type: 'hotkey', label, default: def });
+        break;
+      }
       case 'text': {
-        const def = typeof item.default === 'string' ? item.default.slice(0, 200) : '';
-        fields.push({ key: item.key, type: 'text', label, default: def });
+        const maxLength = typeof item.maxLength === 'number' && Number.isInteger(item.maxLength)
+          ? Math.max(1, Math.min(500, item.maxLength)) : 200;
+        const def = typeof item.default === 'string' ? item.default.slice(0, maxLength) : '';
+        fields.push({ key: item.key, type: 'text', label, default: def, ...(item.maxLength !== undefined ? { maxLength } : {}) });
+        break;
+      }
+      case 'textarea': {
+        const maxLength = typeof item.maxLength === 'number' && Number.isInteger(item.maxLength)
+          ? Math.max(1, Math.min(2000, item.maxLength)) : 1000;
+        const def = typeof item.default === 'string' ? item.default.slice(0, maxLength) : '';
+        fields.push({ key: item.key, type: 'textarea', label, default: def, ...(item.maxLength !== undefined ? { maxLength } : {}) });
+        break;
+      }
+      case 'asset': {
+        const accept = item.accept === 'audio' ? 'audio' : item.accept === 'image' ? 'image' : null;
+        if (accept) fields.push({ key: item.key, type: 'asset', label, accept });
         break;
       }
     }
@@ -180,6 +271,7 @@ function mergeSettingValues(fields: readonly PluginSettingField[], stored: Recor
         merged[field.key] = typeof raw === 'string' && field.options.includes(raw) ? raw : field.default;
         break;
       case 'number':
+      case 'range':
         if (typeof raw === 'number' && Number.isFinite(raw)) {
           let next = raw;
           if (field.min !== undefined) next = Math.max(field.min, next);
@@ -189,8 +281,17 @@ function mergeSettingValues(fields: readonly PluginSettingField[], stored: Recor
           merged[field.key] = field.default;
         }
         break;
+      case 'hotkey':
+        merged[field.key] = typeof raw === 'string' && /^[A-Z]$/.test(raw.toUpperCase())
+          ? raw.toUpperCase() : field.default;
+        break;
       case 'text':
-        merged[field.key] = typeof raw === 'string' ? raw.slice(0, 200) : field.default;
+        merged[field.key] = typeof raw === 'string' ? raw.slice(0, field.maxLength ?? 200) : field.default;
+        break;
+      case 'textarea':
+        merged[field.key] = typeof raw === 'string' ? raw.slice(0, field.maxLength ?? 1000) : field.default;
+        break;
+      case 'asset':
         break;
     }
   }
@@ -200,6 +301,10 @@ function mergeSettingValues(fields: readonly PluginSettingField[], stored: Recor
 function parsePluginPlayerCommand(raw: unknown): PluginPlayerCommand | null {
   if (!isObject(raw) || typeof raw.type !== 'string') return null;
   switch (raw.type) {
+    case 'seek':
+      return typeof raw.seconds === 'number' && Number.isFinite(raw.seconds) ? { type: 'seek', seconds: raw.seconds } : null;
+    case 'set-speed':
+      return typeof raw.rate === 'number' && Number.isFinite(raw.rate) ? { type: 'set-speed', rate: raw.rate } : null;
     case 'toggle-playback':
     case 'restart':
     case 'toggle-zoom':
@@ -298,13 +403,36 @@ export function buildClipEventPayload(
   };
 }
 
+// The session spans task remounts in this tab, never browser restarts.
+const sessionData = new Map<string, { revision?: string; value: unknown }>();
+const failures = new Map<string, { revision?: string; count: number }>();
+const autoDisabledErrors = new Map<string, { revision?: string; error: string }>();
+interface Instance {
+  draft: StoredPluginDraft;
+  host: HTMLElement;
+  port?: MessagePort;
+  ready: boolean;
+  timeout: number;
+  tool?: ReturnType<typeof startTool>;
+}
+
 export function createPluginHost(bridge: HostBridge) {
   let disposed = false;
-  let drafts: StoredPluginDraft[] = [];
-  let sandboxHost: HTMLElement | undefined;
-  let port: MessagePort | undefined;
-  let sandboxReady = false;
-  let sandboxEpoch = 0;
+  const instances = new Map<string, Instance>();
+  let generation = 0;
+  let logs: PluginLog[] = [];
+  let hotkeys: PlayerExtras['hotkeys'];
+  let extras: PlayerExtras = { buttons: [], markers: [], click: () => {} };
+  const publish = () => bridge.publish({ ...extras, hotkeys });
+  const player = createPluginPlayer(
+    bridge.review.video,
+    bridge.runPlayerCommand,
+    bridge.getWatch,
+    emitEvent,
+    next => { extras = next; publish(); },
+    (id, key) => deliver(id, 'player-action', { pluginId: id, key }),
+    bridge.getPlayerUiState,
+  );
   const statuses: Record<string, PluginRuntimeStatus> = {};
   const cards = new Map<string, PluginCard>();
   const settingSchemas: Record<string, readonly PluginSettingField[]> = {};
@@ -316,7 +444,10 @@ export function createPluginHost(bridge: HostBridge) {
   function emitSnapshot() {
     if (disposed) return;
     const allCards = [...cards.values()];
+    const goal = instances.get('daily-goal');
     bridge.onStateChange({
+      dailyGoal: statuses['daily-goal']?.state === 'running' ? goal?.tool?.goalTarget?.() : undefined,
+      logs,
       statuses: { ...statuses },
       metricsCards: allCards.filter((card) => card.slot === 'metrics'),
       reviewCards: allCards.filter((card) => card.slot === 'review'),
@@ -325,66 +456,248 @@ export function createPluginHost(bridge: HostBridge) {
     });
   }
 
-  function clearPluginArtifacts(pluginId: string, clearCachedSettings = false) {
+  function clearPluginArtifacts(pluginId: string) {
     cards.delete(`${pluginId}:metrics`);
     cards.delete(`${pluginId}:review`);
     delete settingSchemas[pluginId];
-    if (clearCachedSettings) {
-      delete settingValues[pluginId];
-      delete settingWriteSeq[pluginId];
-    }
+    delete settingValues[pluginId];
+    delete settingWriteSeq[pluginId];
     cssElements.get(pluginId)?.remove();
     cssElements.delete(pluginId);
   }
 
-  function teardownSandbox() {
-    sandboxReady = false;
-    sandboxEpoch++;
-    port?.close();
-    port = undefined;
-    sandboxHost?.remove();
-    sandboxHost = undefined;
-    for (const style of cssElements.values()) style.remove();
-    cssElements.clear();
-    cards.clear();
-    for (const key of Object.keys(settingSchemas)) delete settingSchemas[key];
-    for (const key of Object.keys(settingValues)) delete settingValues[key];
-    for (const key of Object.keys(settingWriteSeq)) delete settingWriteSeq[key];
+  function redact(text: string) {
+    return text.slice(0, 800).replace(/(https?:\/\/[^\s?#]+)\?[^\s]*/gi, '$1');
   }
 
-  function syncStatusesForDrafts() {
-    const known = new Set(drafts.map((item) => item.id));
-    for (const id of Object.keys(statuses)) {
-      if (!known.has(id)) {
-        delete statuses[id];
-        clearPluginArtifacts(id, true);
-      }
-    }
-    for (const id of Object.keys(settingValues)) {
-      if (!known.has(id)) {
-        clearPluginArtifacts(id, true);
-      }
-    }
-    for (const item of drafts) {
-      if (item.enabled === false) {
-        statuses[item.id] = { state: 'disabled' };
-        clearPluginArtifacts(item.id);
-      } else if (statuses[item.id]?.state === 'disabled') {
-        delete statuses[item.id];
-      }
+  function log(id: string, text: string, error = false) {
+    const safe = redact(text);
+    logs = [{ id, text: safe, time: Date.now(), error }, ...logs.slice(0, 99)];
+    emitSnapshot();
+  }
+
+  function unmount(id: string) {
+    const instance = instances.get(id);
+    if (!instance) return;
+    instances.delete(id);
+    window.clearTimeout(instance.timeout);
+    instance.tool?.stop();
+    instance.tool = undefined;
+    instance.port?.close();
+    instance.host.remove();
+    clearPluginArtifacts(id);
+    player.remove(id);
+  }
+
+  function fail(instance: Instance, error: string) {
+    const { draft } = instance;
+    const { id } = draft;
+    if (instances.get(id) !== instance) return;
+    // Keep a stopped record until an explicit restart or a new revision.
+    unmount(id);
+    instances.set(id, { ...instance, port: undefined, ready: false });
+    statuses[id] = { state: 'error', error: redact(error).slice(0, 300) };
+    log(id, error, true);
+    const previous = failures.get(id);
+    const count = previous && previous.revision === draft.revision ? previous.count + 1 : 1;
+    failures.set(id, { revision: draft.revision, count });
+    if (count >= 3) {
+      failures.delete(id);
+      autoDisabledErrors.set(id, { error: redact(error).slice(0, 300) });
+      void sendRuntimeMessage({ channel: PLUGIN_DRAFT_CHANNEL, type: 'save-draft',
+        expected: draft, draft: { ...draft, enabled: false } });
     }
   }
 
-  async function handleRpc(action: string, message: Record<string, unknown>): Promise<unknown> {
-    const pluginId = typeof message.pluginId === 'string' ? message.pluginId : '';
-    const active = drafts.find((item) => item.id === pluginId && item.enabled !== false);
-    if (!active) throw new Error('Plugin is not active');
+  function summarizeHistory() {
+    const history = bridge.getHistory();
+    const today = localDay(new Date());
+    const todayVerdicts: Record<string, number> = {};
+    let todayCount = 0;
+    let repeats = 0;
+    for (const row of history) {
+      if (row.isRepeat) repeats++;
+      if (localDay(new Date(row.completedAt)) === today) {
+        todayCount++;
+        const id = row.verdict.id;
+        todayVerdicts[id] = (todayVerdicts[id] ?? 0) + 1;
+      }
+    }
+    return { total: history.length, repeats, todayCount, todayVerdicts };
+  }
+
+  function queryHistory(rawFilter: unknown) {
+    const filter = isObject(rawFilter) ? rawFilter : {};
+    const matchId = typeof filter.matchId === 'string' && filter.matchId.trim() ? filter.matchId.trim() : undefined;
+    const videoId = typeof filter.videoId === 'string' && filter.videoId.trim() ? filter.videoId.trim() : undefined;
+    const taskId = typeof filter.taskId === 'string' && filter.taskId.trim() ? filter.taskId.trim() : undefined;
+    const verdict = typeof filter.verdict === 'string' && filter.verdict.trim() ? filter.verdict.trim() : undefined;
+    const since = typeof filter.since === 'string' && Number.isFinite(Date.parse(filter.since)) ? Date.parse(filter.since) : undefined;
+    const limit = typeof filter.limit === 'number' && Number.isInteger(filter.limit)
+      ? Math.max(1, Math.min(100, filter.limit)) : 50;
+    const results = [];
+    const history = bridge.getHistory();
+    for (let i = history.length - 1; i >= 0 && results.length < limit; i--) {
+      const row = history[i]!;
+      if (matchId && row.matchId !== matchId) continue;
+      if (videoId && row.videoId !== videoId && row.publishedVideoId !== videoId) continue;
+      if (taskId && row.taskId !== taskId && row.publishedTaskId !== taskId) continue;
+      if (verdict && row.verdict.id !== verdict) continue;
+      if (since !== undefined && Date.parse(row.completedAt) < since) continue;
+      results.push({
+        taskId: row.publishedTaskId ?? row.taskId,
+        videoId: row.publishedVideoId ?? row.videoId,
+        ...(row.matchId ? { matchId: row.matchId } : {}),
+        completedAt: row.completedAt,
+        taskFormat: row.taskFormat,
+        verdict: row.verdict.id,
+        ...(row.answers ? { answers: row.answers.map(({ groupId, verdictId }) => ({ groupId, verdictId })) } : {}),
+        activeWatchSeconds: row.activeWatchSeconds,
+        ...(row.taskSeconds !== undefined ? { taskSeconds: row.taskSeconds } : {}),
+        isRepeat: row.isRepeat,
+      });
+    }
+    return results;
+  }
+
+  function captureVideoFrame(rawOptions: unknown) {
+    const video = bridge.review.video;
+    if (video.readyState < 2 || !video.videoWidth || !video.videoHeight) {
+      throw new Error('Video frame is not ready');
+    }
+    const opts = isObject(rawOptions) ? rawOptions : {};
+    const requestedWidth = typeof opts.width === 'number' && Number.isFinite(opts.width) ? opts.width : 640;
+    const targetWidth = Math.max(64, Math.min(1280, Math.round(requestedWidth)));
+    const targetHeight = Math.max(36, Math.round(targetWidth * video.videoHeight / video.videoWidth));
+    const rawQuality = typeof opts.quality === 'number' && Number.isFinite(opts.quality) ? opts.quality : 0.8;
+    const quality = Math.max(0.3, Math.min(0.92, rawQuality));
+    const canvas = bridge.review.layout.ownerDocument.createElement('canvas');
+    canvas.width = targetWidth;
+    canvas.height = targetHeight;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Canvas unavailable');
+    ctx.drawImage(video, 0, 0, targetWidth, targetHeight);
+    try {
+      const dataUrl = canvas.toDataURL('image/jpeg', quality);
+      return { dataUrl, width: targetWidth, height: targetHeight, currentTime: video.currentTime };
+    } catch {
+      throw new Error('Frame capture unavailable for cross-origin media');
+    }
+  }
+
+  async function handleRpc(instance: Instance, action: string, message: Record<string, unknown>): Promise<unknown> {
+    const { id: pluginId, permissions, apiVersion = 1 } = instance.draft;
+    function requireGrant(permission: Permission) {
+      if (!permissions?.includes(permission)) throw new Error('Permission denied: ' + permission);
+    }
+    function requireApi2() {
+      if (apiVersion < 2) throw new Error('Requires API version 2');
+    }
 
     switch (action) {
+      case 'activate-tool': {
+        requireApi2();
+        const id = toolIds.find(key => key === message.id && key === pluginId);
+        if (!id || instance.tool) throw new Error('Invalid tool');
+        requireGrant(`tool.${id}`);
+        instance.tool = startTool(id, {
+          review: bridge.review, command: bridge.runPlayerCommand,
+          settings: () => settingValues[id] ?? {}, blocked: bridge.blocked, stream: bridge.onStream,
+          hotkeys: map => { hotkeys = map; publish(); },
+          silent: () => { log(id, bridge.silent, true); bridge.notify(bridge.silent); },
+        });
+        emitSnapshot();
+        return;
+      }
+      case 'session-get': {
+        requireApi2();
+        const saved = sessionData.get(pluginId);
+        return saved?.revision === instance.draft.revision ? saved?.value : undefined;
+      }
+      case 'session-set': {
+        requireApi2();
+        const json = JSON.stringify(message.value);
+        if (!json || new TextEncoder().encode(json).length > 65536) throw new Error('Invalid session data');
+        sessionData.set(pluginId, { revision: instance.draft.revision, value: JSON.parse(json) });
+        return;
+      }
+      case 'session-clear':
+        requireApi2();
+        sessionData.delete(pluginId);
+        return;
+      case 'player-state':
+        requireApi2();
+        requireGrant('player.read');
+        return player.state();
+      case 'get-loop':
+        requireApi2();
+        requireGrant('player.read');
+        return player.getLoop();
+      case 'set-loop':
+        requireApi2();
+        requireGrant('player.control');
+        return player.setLoop(pluginId, message.start, message.end);
+      case 'clear-loop':
+        requireApi2();
+        requireGrant('player.control');
+        return player.clearLoop(pluginId);
+      case 'capture-frame':
+        requireApi2();
+        requireGrant('media.frame');
+        return captureVideoFrame(message.options);
+      case 'history-summary':
+        requireApi2();
+        if (!permissions?.includes('history.stats') && !permissions?.includes('history.read')) {
+          throw new Error('Permission denied: history.stats');
+        }
+        return summarizeHistory();
+      case 'history-query':
+        requireApi2();
+        requireGrant('history.read');
+        return queryHistory(message.filter);
+      case 'buttons': {
+        requireApi2();
+        requireGrant('ui.cards');
+        const card = sanitizeCard(pluginId, '', { actions: message.actions });
+        player.setButtons(pluginId, instance.draft.name, card?.actions ?? []);
+        return;
+      }
+      case 'markers':
+        requireApi2();
+        requireGrant('ui.cards');
+        return player.setMarkers(pluginId, message.times);
+      case 'notify':
+        requireApi2();
+        requireGrant('ui.cards');
+        if (typeof message.text === 'string') bridge.notify(instance.draft.name + ' · ' + message.text.slice(0, 160));
+        return;
+      case 'copy': {
+        requireApi2();
+        requireGrant('ui.cards');
+        if (typeof message.text !== 'string') return false;
+        try {
+          await navigator.clipboard.writeText(message.text.slice(0, 16_384));
+          return true;
+        } catch {
+          return false;
+        }
+      }
       case 'storage-get': {
         const res = await browser.runtime.sendMessage({ channel: PLUGIN_RUNTIME_CHANNEL, type: 'plugin-storage-get', pluginId });
         if (!res?.ok) throw new Error('Storage read failed');
         return res.value ?? {};
+      }
+      case 'storage-keys': {
+        requireApi2();
+        const res = await browser.runtime.sendMessage({ channel: PLUGIN_RUNTIME_CHANNEL, type: 'plugin-storage-keys', pluginId });
+        if (!res?.ok) throw new Error('Storage read failed');
+        return res.value ?? [];
+      }
+      case 'storage-clear': {
+        requireApi2();
+        const res = await browser.runtime.sendMessage({ channel: PLUGIN_RUNTIME_CHANNEL, type: 'plugin-storage-clear', pluginId });
+        if (!res?.ok) throw new Error('Storage clear failed');
+        return undefined;
       }
       case 'storage-set': {
         const res = await browser.runtime.sendMessage({
@@ -405,6 +718,7 @@ export function createPluginHost(bridge: HostBridge) {
         if (!parsed) throw new Error('Invalid settings schema');
         settingSchemas[pluginId] = parsed;
         const res = await browser.runtime.sendMessage({ channel: PLUGIN_RUNTIME_CHANNEL, type: 'plugin-settings-get', pluginId });
+        if (instances.get(pluginId) !== instance) return;
         const stored = res?.ok && isObject(res.value) ? res.value : {};
         settingValues[pluginId] = mergeSettingValues(parsed, stored);
         emitSnapshot();
@@ -414,6 +728,7 @@ export function createPluginHost(bridge: HostBridge) {
         const schema = settingSchemas[pluginId];
         if (schema && settingValues[pluginId]) return { ...settingValues[pluginId] };
         const res = await browser.runtime.sendMessage({ channel: PLUGIN_RUNTIME_CHANNEL, type: 'plugin-settings-get', pluginId });
+        if (instances.get(pluginId) !== instance) return;
         const stored = res?.ok && isObject(res.value) ? res.value : {};
         if (!schema) return mergeSettingValues([], stored);
         const merged = mergeSettingValues(schema, stored);
@@ -421,6 +736,7 @@ export function createPluginHost(bridge: HostBridge) {
         return { ...merged };
       }
       case 'net-fetch': {
+        requireGrant('net.loopback');
         const options = isObject(message.options) ? message.options : {};
         const res = await browser.runtime.sendMessage({
           channel: PLUGIN_RUNTIME_CHANNEL,
@@ -436,6 +752,7 @@ export function createPluginHost(bridge: HostBridge) {
         return res.value;
       }
       case 'player-command': {
+        requireGrant('player.control');
         const command = parsePluginPlayerCommand(message.command);
         if (!command) throw new Error('Invalid player command');
         return bridge.runPlayerCommand(command);
@@ -443,6 +760,9 @@ export function createPluginHost(bridge: HostBridge) {
       case 'review-command': {
         const command = message.command;
         if (!isObject(command) || typeof command.type !== 'string') throw new Error('Invalid review command');
+        if (bridge.review.viewOnly) return false;
+        if (command.type !== 'set-verdicts') requireGrant('review.submit');
+        if (command.type === 'set-verdicts' || (command.type === 'submit' && command.badClip !== true)) requireGrant('review.write');
         if (command.type === 'confirm-verdict') return bridge.confirmVerdict();
         if (command.type === 'set-verdicts' || command.type === 'submit') {
           if (command.type === 'submit' && command.badClip === true) return bridge.reportBadClip();
@@ -457,49 +777,57 @@ export function createPluginHost(bridge: HostBridge) {
     }
   }
 
-  function handleSandboxMessage(data: unknown) {
-    if (disposed || !isObject(data) || typeof data.type !== 'string') return;
-    if (data.type !== 'sandbox-ready' && typeof data.epoch === 'number' && data.epoch !== sandboxEpoch) return;
-    const pluginId = typeof data.pluginId === 'string' ? data.pluginId : '';
-    const plugin = drafts.find((item) => item.id === pluginId);
+  function handleSandboxMessage(instance: Instance, data: unknown) {
+    const { draft: plugin, port } = instance;
+    const { id: pluginId, permissions = [] } = plugin;
+    if (disposed || !port || instances.get(pluginId) !== instance || !isObject(data)) return;
+    if (data.type === 'sandbox-ready' && !instance.ready) {
+      instance.ready = true;
+      const events = [...lastEvents].flatMap(([event, payload]) => {
+        const filtered = allowedEvent(permissions, event, payload);
+        return filtered === undefined ? [] : [[event, filtered]];
+      });
+      const { name, version, source, apiVersion = 1 } = plugin;
+      port.postMessage({ type: 'start-plugin', plugin: { id: pluginId, name, version, source, apiVersion }, events });
+      return;
+    }
+    if (!instance.ready || data.pluginId !== pluginId) return;
 
     switch (data.type) {
-      case 'sandbox-ready':
-        sandboxReady = true;
-        pushPluginsToSandbox();
-        break;
       case 'rpc': {
-        const requestId = typeof data.requestId === 'number' ? data.requestId : undefined;
-        if (requestId === undefined) return;
-        const messageEpoch = typeof data.epoch === 'number' ? data.epoch : sandboxEpoch;
-        const action = typeof data.action === 'string' ? data.action : '';
-        void handleRpc(action, data).then(
-          (value) => {
-            if (messageEpoch === sandboxEpoch) port?.postMessage({ type: 'rpc-result', requestId, ok: true, value });
-          },
-          (error) => {
-            if (messageEpoch === sandboxEpoch) {
-              port?.postMessage({
-                type: 'rpc-result', requestId, ok: false, error: error instanceof Error ? error.message : String(error),
-              });
-            }
+        const { requestId, action } = data;
+        if (typeof requestId !== 'number' || typeof action !== 'string') return;
+        void handleRpc(instance, action, data).then(
+          value => port.postMessage({ type: 'rpc-result', requestId, ok: true, value }),
+          error => {
+            if (instances.get(pluginId) !== instance) return;
+            const reason = error instanceof Error ? error.message : String(error);
+            log(pluginId, reason, true);
+            port.postMessage({ type: 'rpc-result', requestId, ok: false, error: reason });
           },
         );
         break;
       }
       case 'plugin-status': {
-        if (!plugin || plugin.enabled === false) return;
-        const state = data.state === 'error' ? 'error' : 'running';
-        statuses[pluginId] = { state, ...(state === 'error' && typeof data.error === 'string' ? { error: data.error } : {}) };
-        if (state === 'error') clearPluginArtifacts(pluginId);
+        window.clearTimeout(instance.timeout);
+        if (data.state === 'error') {
+          fail(instance, typeof data.error === 'string' ? data.error : 'Plugin error');
+          return;
+        }
+        failures.delete(pluginId);
+        autoDisabledErrors.delete(pluginId);
+        statuses[pluginId] = { state: 'running' };
         emitSnapshot();
         break;
       }
       case 'set-card': {
-        if (!plugin || plugin.enabled === false) return;
+        if (!permissions.includes('ui.cards')) return log(pluginId, 'Permission denied: ui.cards', true);
         const card = sanitizeCard(pluginId, plugin.name, data.card);
         if (!card) return;
-        cards.set(`${pluginId}:${card.slot}`, card);
+        const cardKey = `${pluginId}:${card.slot}`;
+        const prev = cards.get(cardKey);
+        if (prev && JSON.stringify(prev) === JSON.stringify(card)) return;
+        cards.set(cardKey, card);
         emitSnapshot();
         break;
       }
@@ -509,7 +837,7 @@ export function createPluginHost(bridge: HostBridge) {
         break;
       }
       case 'set-css': {
-        if (!plugin || plugin.enabled === false) return;
+        if (!permissions.includes('ui.styles')) return log(pluginId, 'Permission denied: ui.styles', true);
         const sanitized = sanitizePluginCss(data.css);
         const existing = cssElements.get(pluginId);
         if (!sanitized) {
@@ -525,68 +853,90 @@ export function createPluginHost(bridge: HostBridge) {
         break;
       }
       case 'log': {
-        if (!plugin || !Array.isArray(data.args)) return;
-        console.info(`[vacnet-plugin:${pluginId}]`, ...data.args.slice(0, 12));
+        if (!Array.isArray(data.args)) return;
+        log(pluginId, data.args.slice(0, 12).map(value => {
+          try { return typeof value === 'string' ? value : JSON.stringify(value); } catch { return '[…]'; }
+        }).join(' '));
+        console.info(`[vacnet-plugin:${pluginId}]`, logs[0]?.text);
         break;
       }
     }
   }
 
-  function pushPluginsToSandbox() {
-    if (!port || !sandboxReady || disposed) return;
-    const epoch = ++sandboxEpoch;
-    const enabled = drafts.filter((item) => item.enabled !== false)
-      .map(({ id, name, version, source }) => ({ id, name, version, source }));
-    for (const item of drafts) {
-      clearPluginArtifacts(item.id, true);
-      if (item.enabled !== false) delete statuses[item.id];
-    }
-    port.postMessage({ type: 'sync-plugins', epoch, plugins: enabled, events: [...lastEvents] });
-    emitSnapshot();
-  }
-
-  function ensureSandboxMounted() {
-    if (sandboxHost || disposed || import.meta.env.FIREFOX) return;
+  function mount(draft: StoredPluginDraft) {
+    if (disposed || import.meta.env.FIREFOX || !isExtensionContextValid()) return;
     const doc = bridge.review.layout.ownerDocument;
-    if (!doc.body) return;
-    if (!isExtensionContextValid()) return;
     const host = doc.createElement('div');
     host.hidden = true;
-    host.setAttribute('aria-hidden', 'true');
     const shadow = host.attachShadow({ mode: 'closed' });
     const iframe = doc.createElement('iframe');
-    iframe.setAttribute('title', 'VacNet++ Plugin Sandbox');
+    iframe.title = 'VacNet++ Plugin Sandbox';
     iframe.src = browser.runtime.getURL(SANDBOX_PATH as never);
+    const instance: Instance = { draft, host, ready: false, timeout: 0 };
+    instances.set(draft.id, instance);
+    instance.timeout = window.setTimeout(() => fail(instance, 'Startup timeout'), 310000);
     iframe.addEventListener('load', () => {
-      if (disposed || sandboxHost !== host) return;
+      if (instances.get(draft.id) !== instance) return;
+      if (instance.port) return fail(instance, 'Sandbox navigated');
       const channel = new MessageChannel();
-      port?.close();
-      port = channel.port1;
-      sandboxReady = false;
-      port.onmessage = (event) => handleSandboxMessage(event.data);
-      port.start();
+      instance.port = channel.port1;
+      channel.port1.onmessage = event => handleSandboxMessage(instance, event.data);
       iframe.contentWindow?.postMessage({ type: 'vacnet-sandbox-init' }, '*', [channel.port2]);
     });
     shadow.append(iframe);
     doc.body.append(host);
-    sandboxHost = host;
+  }
+
+  function deliver(id: string, event: PluginEventName, payload: unknown) {
+    const instance = instances.get(id);
+    if (!instance?.ready) return;
+    const filtered = allowedEvent(instance.draft.permissions ?? [], event, payload);
+    if (filtered !== undefined) instance.port?.postMessage({ type: 'emit-event', event, payload: filtered, targetPluginId: id });
+  }
+
+  function emitEvent(event: PluginEventName, payload: unknown) {
+    if (event === 'verdict-submitted') instances.get('sound-pack')?.tool?.chime?.();
+    if (PLUGIN_STATE_EVENTS.has(event)) lastEvents.set(event, payload);
+    for (const id of instances.keys()) deliver(id, event, payload);
   }
 
   async function reload() {
-    if (disposed || import.meta.env.FIREFOX) return;
+    const seq = ++generation;
     try {
-      drafts = await readPluginDrafts();
-      syncStatusesForDrafts();
-      const hasEnabled = drafts.some((item) => item.enabled !== false);
-      if (!hasEnabled) {
-        teardownSandbox();
-      } else {
-        ensureSandboxMounted();
-        pushPluginsToSandbox();
+      const drafts = await readPluginDrafts();
+      if (disposed || seq !== generation) return;
+      for (const [id, instance] of instances) {
+        const next = drafts.find(item => item.id === id);
+        if (!next?.permissions || next.enabled === false || next.revision !== instance.draft.revision) {
+          unmount(id);
+          delete statuses[id];
+          failures.delete(id);
+          sessionData.delete(id);
+        }
+      }
+      for (const id of Object.keys(statuses)) {
+        if (!drafts.some(item => item.id === id)) {
+          delete statuses[id];
+          failures.delete(id);
+          autoDisabledErrors.delete(id);
+          sessionData.delete(id);
+        }
+      }
+      for (const draft of drafts) {
+        if (draft.enabled === false || !draft.permissions) {
+          const autoError = autoDisabledErrors.get(draft.id);
+          statuses[draft.id] = autoError ? { state: 'disabled', error: autoError.error } : { state: 'disabled' };
+        } else {
+          autoDisabledErrors.delete(draft.id);
+          if (!instances.has(draft.id)) {
+            delete statuses[draft.id];
+            mount(draft);
+          }
+        }
       }
       emitSnapshot();
-    } catch {
-      // Surface storage errors in LivePluginDrafts directly.
+    } catch (error) {
+      log('VacNet++', String(error), true);
     }
   }
 
@@ -603,7 +953,14 @@ export function createPluginHost(bridge: HostBridge) {
         const pluginId = key.slice(PLUGIN_SETTINGS_PREFIX.length);
         const nextRaw = changes[key]?.newValue;
         if (!isObject(nextRaw)) {
-          if (settingValues[pluginId]) {
+          const schema = settingSchemas[pluginId];
+          if (schema) {
+            const defaults = mergeSettingValues(schema, {});
+            settingValues[pluginId] = defaults;
+            instances.get(pluginId)?.tool?.update();
+            emitSnapshot();
+            deliver(pluginId, 'settings-changed', { pluginId, values: { ...defaults } });
+          } else if (settingValues[pluginId]) {
             delete settingValues[pluginId];
             emitSnapshot();
           }
@@ -615,15 +972,9 @@ export function createPluginHost(bridge: HostBridge) {
         const prev = settingValues[pluginId];
         if (!prev || JSON.stringify(prev) !== JSON.stringify(merged)) {
           settingValues[pluginId] = merged;
+          instances.get(pluginId)?.tool?.update();
           emitSnapshot();
-          if (port && sandboxReady && !disposed) {
-            port.postMessage({
-              type: 'emit-event',
-              targetPluginId: pluginId,
-              event: 'settings-changed',
-              payload: { pluginId, values: { ...merged } },
-            });
-          }
+          deliver(pluginId, 'settings-changed', { pluginId, values: { ...merged } });
         }
       }
     })
@@ -633,48 +984,64 @@ export function createPluginHost(bridge: HostBridge) {
   }
 
   return {
-    emitEvent(event: PluginEventName, payload: unknown) {
-      if (PLUGIN_STATE_EVENTS.has(event)) {
-        lastEvents.set(event, payload);
-      }
-      if (port && sandboxReady && !disposed) {
-        port.postMessage({ type: 'emit-event', event, payload });
-      }
+    emitEvent,
+    previewSound(slot?: string) { instances.get('sound-pack')?.tool?.preview?.(slot); },
+    clearLogs() { logs = []; emitSnapshot(); },
+    restart(id: string) {
+      const instance = instances.get(id);
+      if (!instance) return;
+      unmount(id);
+      delete statuses[id];
+      mount(instance.draft);
+      emitSnapshot();
     },
-    async updateSettingValue(pluginId: string, key: string, value: PluginSettingValue) {
+    async updateSettingValue(pluginId: string, key: string, value: PluginSettingValue): Promise<boolean> {
       const schema = settingSchemas[pluginId];
-      if (schema && !schema.some((field) => field.key === key)) return;
+      if (!schema || !schema.some((field) => field.key === key)) return false;
+      if (pluginId === 'daily-goal' && key === 'target' && !isGoal(value)) {
+        emitSnapshot();
+        return false;
+      }
       const current = settingValues[pluginId] ?? {};
       const candidate = { ...current, [key]: value };
-      const next = schema ? mergeSettingValues(schema, candidate) : candidate;
+      const next = mergeSettingValues(schema, candidate);
+      const hotkeyKeys = schema.filter((field) => field.type === 'hotkey').map((field) => field.key);
+      if (hotkeyKeys.length > 1) {
+        const assigned = hotkeyKeys.map((hotkeyKey) => next[hotkeyKey]);
+        if (new Set(assigned).size < assigned.length) {
+          bridge.notify(bridge.duplicate);
+          emitSnapshot();
+          return false;
+        }
+      }
       const sanitizedValue = next[key];
-      if (sanitizedValue === undefined) return;
+      if (sanitizedValue === undefined) return false;
       settingValues[pluginId] = next;
       const seq = (settingWriteSeq[pluginId] = (settingWriteSeq[pluginId] ?? 0) + 1);
       emitSnapshot();
-      await sendRuntimeMessage({
+      const instance = instances.get(pluginId);
+      const result = await sendRuntimeMessage<{ ok: boolean }>({
         channel: PLUGIN_RUNTIME_CHANNEL, type: 'plugin-settings-set', pluginId, values: { [key]: sanitizedValue },
       });
-      if (settingWriteSeq[pluginId] !== seq) return;
-      if (port && sandboxReady && !disposed) {
-        const latest = settingValues[pluginId] ?? next;
-        port.postMessage({
-          type: 'emit-event',
-          targetPluginId: pluginId,
-          event: 'settings-changed',
-          payload: { pluginId, values: { ...latest } },
-        });
+      if (instance !== instances.get(pluginId) || settingWriteSeq[pluginId] !== seq) return false;
+      if (!result?.ok) {
+        settingValues[pluginId] = current;
+        log(pluginId, 'Settings write failed', true);
+        emitSnapshot();
+        return false;
       }
+      instance?.tool?.update();
+      deliver(pluginId, 'settings-changed', { pluginId, values: { ...settingValues[pluginId] } });
+      return true;
     },
-    triggerCardAction(pluginId: string, key: string) {
-      if (port && sandboxReady && !disposed) {
-        port.postMessage({ type: 'emit-event', targetPluginId: pluginId, event: 'card-action', payload: { pluginId, key } });
-      }
+    triggerCardAction(pluginId: string, key: string, input?: string) {
+      deliver(pluginId, 'card-action', { pluginId, key, input });
     },
     destroy() {
       disposed = true;
       stopListening();
-      teardownSandbox();
+      for (const id of instances.keys()) unmount(id);
+      player.destroy();
     },
   };
 }

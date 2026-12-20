@@ -285,7 +285,7 @@ test('keeps the original footer consistent and the four-category choices aligned
       element.insertAdjacentHTML('afterbegin', '<span class="ClipCount"><b>клипов проверено</b> 2320</span>');
     });
     await expect(account.locator('.ClipCount')).toBeHidden();
-    const counter = details.locator('dl + .vacnet-reviewed-total');
+    const counter = verdict.locator('.vacnet-reviewed-total');
     await expect(counter).toHaveText('Проверено клипов: 2320');
     await expect(counter).toBeVisible();
     await expect(counter).toHaveCSS('font-weight', '700');
@@ -356,11 +356,14 @@ test('keeps the original footer consistent and the four-category choices aligned
       const lastRow = (await verdict.locator('.verdictbuttons').last().boundingBox())!;
       const next = (await verdict.locator('#submitVerdictButton').boundingBox())!;
       const detailsBox = (await details.boundingBox())!;
+      const counterBox = (await counter.boundingBox())!;
+      expect(counterBox.x + counterBox.width / 2).toBeCloseTo(verdictBox.x + verdictBox.width / 2, 0);
       for (const gap of [
         firstRow.y - instruction.y - instruction.height,
         next.y - lastRow.y - lastRow.height,
         detailsBox.y - next.y - next.height,
-        verdictBox.y + verdictBox.height - detailsBox.y - detailsBox.height,
+        counterBox.y - detailsBox.y - detailsBox.height,
+        verdictBox.y + verdictBox.height - counterBox.y - counterBox.height,
       ]) {
         expect(gap).toBeGreaterThanOrEqual(12);
         expect(gap).toBeLessThanOrEqual(25);
@@ -398,7 +401,7 @@ test('shows animated Welcome Overlay on first install, previews themes/toggles l
 
     await page.goto('https://www.counter-strike.net/vacnet/clips');
     const overlay = page.locator('vacnet-live-overlay');
-    const welcome = overlay.getByRole('dialog', { name: 'Welcome to VacNet++ 5.0' });
+    const welcome = overlay.getByRole('dialog', { name: 'Welcome to VacNet++ 5.1' });
     await expect(welcome).toBeVisible();
 
     // The original site is the first-run selection. Linear is opt-in.
@@ -457,15 +460,15 @@ test('shows animated Welcome Overlay on first install, previews themes/toggles l
     await expect(welcome).toBeHidden();
 
     const worker = context.serviceWorkers()[0] ?? await context.waitForEvent('serviceworker');
-    const storedWelcome = await worker.evaluate(async () => {
+    // The overlay closes before the background worker finishes persisting dismissal.
+    await expect.poll(() => worker.evaluate(async () => {
       const items = await (globalThis as StorageWorker).chrome.storage.local.get('vacnet.welcome.v1');
       return items['vacnet.welcome.v1'];
-    });
-    expect(storedWelcome).toEqual({ pending: false, completedMajor: 5 });
+    })).toEqual({ pending: false, completedMajor: 5 });
 
     await page.reload();
     await expect(page.locator('.review-layout')).toHaveAttribute('data-vacnet-theme', 'carbon');
-    await expect(overlay.getByRole('dialog', { name: 'Welcome to VacNet++ 5.0' })).toHaveCount(0);
+    await expect(overlay.getByRole('dialog', { name: 'Welcome to VacNet++ 5.1' })).toHaveCount(0);
 
     // Simulate an upgrade from pre-v5 (< 5) pending state to verify upgrade title displays.
     await worker.evaluate(async () => {
@@ -474,7 +477,7 @@ test('shows animated Welcome Overlay on first install, previews themes/toggles l
       });
     });
     await page.reload();
-    await expect(overlay.getByRole('dialog', { name: 'Updated to VacNet++ 5.0' })).toBeVisible();
+    await expect(overlay.getByRole('dialog', { name: 'Updated to VacNet++ 5.1' })).toBeVisible();
   } finally {
     await context.close();
   }
@@ -599,7 +602,7 @@ test('keeps focus inside Welcome and preset dialogs and restores it on close', a
     await page.locator('vacnet-live-tools').getByRole('button', { name: 'Themes', exact: true }).click();
     const openWelcome = page.getByRole('button', { name: 'Open welcome screen', exact: true });
     await openWelcome.click();
-    const welcome = overlay.getByRole('dialog', { name: 'Welcome to VacNet++ 5.0' });
+    const welcome = overlay.getByRole('dialog', { name: 'Welcome to VacNet++ 5.1' });
     await expect(welcome).toBeFocused();
     await page.keyboard.press('Shift+Tab');
     await expect(welcome.locator(':focus')).toHaveCount(1);
@@ -817,7 +820,7 @@ test('manages matte/glass themes, dark/light toggle, toasts, and syncs across po
 
     // Reopen Welcome Overlay manually from Theme Manager.
     await right.getByRole('button', { name: 'Open welcome screen', exact: true }).click();
-    const reopenedWelcome = overlay.getByRole('dialog', { name: 'Welcome to VacNet++ 5.0' });
+    const reopenedWelcome = overlay.getByRole('dialog', { name: 'Welcome to VacNet++ 5.1' });
     await expect(reopenedWelcome).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(reopenedWelcome).toBeHidden();

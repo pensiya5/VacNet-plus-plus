@@ -1,5 +1,12 @@
 import { expect, it } from 'vitest';
-import { createPluginDraftWriter, parsePluginDraftRequest, PLUGIN_DRAFT_CHANNEL, PLUGIN_DRAFT_PREFIX } from '../../../src/portal/plugins/pluginDrafts';
+import { GOAL_PROGRESS_KEY } from '../../../src/domain/dailyGoal';
+import { LIVE_STORAGE_STATE_KEY } from '../../../src/storage/repository';
+import { storePackages } from '../../../src/portal/plugins/storePackages';
+import {
+  createPluginDraftWriter, createPluginStorageQueue, parsePluginDraftRequest, PLUGIN_ASSET_PREFIX,
+  PLUGIN_DATA_PREFIX, PLUGIN_DRAFT_CHANNEL, PLUGIN_DRAFT_PREFIX, PLUGIN_SETTINGS_PREFIX, type StoredPluginDraft,
+} from '../../../src/portal/plugins/pluginDrafts';
+import { createPluginRuntimeHandler, parsePluginRuntimeRequest, PLUGIN_RUNTIME_CHANNEL } from '../../../src/portal/plugins/pluginRuntimeProtocol';
 
 const draft = { id: 'timer', name: 'Timer', version: '1.0.0', source: '// Original' };
 const key = PLUGIN_DRAFT_PREFIX + draft.id;
@@ -16,6 +23,27 @@ function setupDraftStorage(initial?: typeof draft) {
     }),
   };
 }
+
+it('moves the old daily goal into the plugin once and preserves history on removal', async () => {
+  const { stored, write } = setupDraftStorage();
+  const plugin = storePackages('en').find(p => p.id === 'daily-goal')!;
+  const streak = { day: '2026-01-02', days: 4 };
+  const original = { history: [{ taskId: 'task' }], settings: { dailyGoal: 8 }, goalStreak: streak };
+  stored.set(LIVE_STORAGE_STATE_KEY, original);
+  stored.set(GOAL_PROGRESS_KEY, { day: streak.day, stage: 2 });
+  const install = () => write({ type: 'save-draft', draft: plugin });
+  const settings = PLUGIN_SETTINGS_PREFIX + plugin.id;
+  expect((await install()).ok).toBe(true);
+  expect(stored.get(settings)).toEqual({ target: 8 });
+  expect(stored.get(GOAL_PROGRESS_KEY)).toEqual({ day: streak.day, stage: 2, streak });
+  const expected = stored.get(PLUGIN_DRAFT_PREFIX + plugin.id) as StoredPluginDraft;
+  expect((await write({ type: 'delete-draft', expected })).ok).toBe(true);
+  expect(stored.get(GOAL_PROGRESS_KEY)).toBeUndefined();
+  expect(stored.get(LIVE_STORAGE_STATE_KEY)).toEqual(original);
+  expect((await install()).ok).toBe(true);
+  expect(stored.has(settings)).toBe(false);
+  expect(stored.has(GOAL_PROGRESS_KEY)).toBe(false);
+});
 
 it('saves only the first of two concurrent creates for the same ID', async () => {
   const { stored, write } = setupDraftStorage();
@@ -50,4 +78,52 @@ it('rejects requests with mismatched draft IDs and oversized UTF-8 source', () =
   const message = { channel: PLUGIN_DRAFT_CHANNEL, type: 'save-draft' };
   expect(parsePluginDraftRequest({ ...message, draft, expected: { ...draft, id: 'other' } })).toBeNull();
   expect(parsePluginDraftRequest({ ...message, draft: { ...draft, source: 'я'.repeat(131_073) } })).toBeNull();
+});
+
+it('serializes draft deletion with runtime writes and cleans up multi-slot assets', async () => {
+  const stored = new Map<string, unknown>();
+  const storage = {
+    async get(requested: string | string[]) {
+      const list = Array.isArray(requested) ? requested : [requested];
+      const out: Record<string, unknown> = {};
+      for (const k of list) if (stored.has(k)) out[k] = stored.get(k);
+      return out;
+    },
+    async set(items: Record<string, unknown>) { for (const [id, value] of Object.entries(items)) stored.set(id, value); },
+    async remove(requested: string | string[]) {
+      const list = Array.isArray(requested) ? requested : [requested];
+      for (const k of list) stored.delete(k);
+    },
+    async getKeys() { return [...stored.keys()]; },
+  };
+  const queue = createPluginStorageQueue();
+  const write = createPluginDraftWriter(storage, queue);
+  const runtime = createPluginRuntimeHandler(storage, fetch, { enqueue: queue, verifyDraftExists: true });
+
+  expect((await write({ type: 'save-draft', draft })).ok).toBe(true);
+  const expected = stored.get(key) as StoredPluginDraft;
+  stored.set(PLUGIN_ASSET_PREFIX + draft.id + '.play', 'data:audio/wav;base64,AA==');
+  stored.set(PLUGIN_ASSET_PREFIX + draft.id + '.submit', 'data:audio/wav;base64,AA==');
+
+  const setReq = parsePluginRuntimeRequest({
+    channel: PLUGIN_RUNTIME_CHANNEL, type: 'plugin-storage-set', pluginId: draft.id, key: 'k', value: 'v',
+  })!;
+  const [delRes, writeRes] = await Promise.all([
+    write({ type: 'delete-draft', expected }),
+    runtime(setReq),
+  ]);
+  expect(delRes.ok).toBe(true);
+  expect(writeRes).toEqual({ ok: false, error: 'not-found' });
+  expect(stored.has(PLUGIN_DATA_PREFIX + draft.id)).toBe(false);
+  expect(stored.has(PLUGIN_ASSET_PREFIX + draft.id + '.play')).toBe(false);
+  expect(stored.has(PLUGIN_ASSET_PREFIX + draft.id + '.submit')).toBe(false);
+
+  // Storage keys & clear on active draft
+  expect((await write({ type: 'save-draft', draft })).ok).toBe(true);
+  expect((await runtime(setReq)).ok).toBe(true);
+  const keysReq = parsePluginRuntimeRequest({ channel: PLUGIN_RUNTIME_CHANNEL, type: 'plugin-storage-keys', pluginId: draft.id })!;
+  const clearReq = parsePluginRuntimeRequest({ channel: PLUGIN_RUNTIME_CHANNEL, type: 'plugin-storage-clear', pluginId: draft.id })!;
+  expect(await runtime(keysReq)).toEqual({ ok: true, value: ['k'] });
+  expect((await runtime(clearReq)).ok).toBe(true);
+  expect(await runtime(keysReq)).toEqual({ ok: true, value: [] });
 });

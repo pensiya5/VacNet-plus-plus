@@ -138,9 +138,12 @@ export function LiveReviewChrome({
     details.append(detailsHeading, table);
     const total = document.createElement('p');
     total.className = 'vacnet-reviewed-total';
-    if (!review.viewOnly) details.append(total);
     if (actions) actions.after(details);
     else verdictColumn.append(details);
+    if (!review.viewOnly) {
+      total.lang = locale;
+      details.after(total);
+    }
 
     let active = true;
     let videoFingerprint: string | undefined;
@@ -207,7 +210,7 @@ export function LiveReviewChrome({
       total.hidden = review.viewOnly || !count;
       const summary = count ? `${copy.reviewedTotal} ${count}` : '';
       if (total.textContent !== summary) total.textContent = summary;
-      details.hidden = total.hidden && fields.every(({ cell }) => cell.hidden) && extraNodes.length === 0;
+      details.hidden = fields.every(({ cell }) => cell.hidden) && extraNodes.length === 0;
     }
 
     const observer = new MutationObserver((records) => {
@@ -257,7 +260,7 @@ export function LiveReviewChrome({
       video.removeEventListener('durationchange', onMedia);
       video.removeEventListener('emptied', onMedia);
       verdictColumn.removeAttribute('data-vacnet-format');
-      [heading, subtitle, details].forEach((element) => element?.remove());
+      [heading, subtitle, details, total].forEach((element) => element?.remove());
     };
   }, [review, locale, format, copy, t]);
 

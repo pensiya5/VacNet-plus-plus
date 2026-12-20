@@ -1,6 +1,9 @@
 import { failure, success, type Result } from '../../domain/result';
 import type { StorageArea } from '../../storage/repository';
-import { PLUGIN_DATA_PREFIX, PLUGIN_SETTINGS_PREFIX } from './pluginDrafts';
+import {
+  createPluginStorageQueue, PLUGIN_DATA_PREFIX, PLUGIN_DRAFT_PREFIX, PLUGIN_SETTINGS_PREFIX,
+  type PluginStorageQueue,
+} from './pluginDrafts';
 import type { PluginSettingValue } from './pluginTypes';
 
 export const PLUGIN_RUNTIME_CHANNEL = 'vacnet-live-plugin-runtime';
@@ -17,6 +20,8 @@ const utf8Encoder = new TextEncoder();
 
 export type PluginRuntimeRequest =
   | { channel: typeof PLUGIN_RUNTIME_CHANNEL; type: 'plugin-storage-get'; pluginId: string }
+  | { channel: typeof PLUGIN_RUNTIME_CHANNEL; type: 'plugin-storage-keys'; pluginId: string }
+  | { channel: typeof PLUGIN_RUNTIME_CHANNEL; type: 'plugin-storage-clear'; pluginId: string }
   | { channel: typeof PLUGIN_RUNTIME_CHANNEL; type: 'plugin-storage-set'; pluginId: string; key: string; value: unknown }
   | { channel: typeof PLUGIN_RUNTIME_CHANNEL; type: 'plugin-storage-remove'; pluginId: string; key: string }
   | { channel: typeof PLUGIN_RUNTIME_CHANNEL; type: 'plugin-settings-get'; pluginId: string }
@@ -58,6 +63,8 @@ export function parsePluginRuntimeRequest(value: unknown): PluginRuntimeRequest 
   const pluginId = value.pluginId;
   switch (value.type) {
     case 'plugin-storage-get':
+    case 'plugin-storage-keys':
+    case 'plugin-storage-clear':
     case 'plugin-settings-get':
       return { channel: PLUGIN_RUNTIME_CHANNEL, type: value.type, pluginId };
     case 'plugin-storage-remove':
@@ -154,17 +161,10 @@ async function readBoundedText(response: Response): Promise<string> {
 export function createPluginRuntimeHandler(
   storage: StorageArea & { remove(key: string): Promise<void> },
   fetchImpl: typeof fetch = fetch,
+  options?: { enqueue?: PluginStorageQueue; verifyDraftExists?: boolean },
 ) {
-  const queues = new Map<string, Promise<void>>();
-
-  function runExclusive<T>(pluginId: string, op: () => Promise<T>): Promise<T> {
-    const previous = queues.get(pluginId) ?? Promise.resolve();
-    const pending = previous.then(op);
-    const tail = pending.then(() => undefined, () => undefined);
-    queues.set(pluginId, tail);
-    void tail.then(() => { if (queues.get(pluginId) === tail) queues.delete(pluginId); });
-    return pending;
-  }
+  const runExclusive = options?.enqueue ?? createPluginStorageQueue();
+  const verifyDraftExists = options?.verifyDraftExists ?? false;
 
   return async (request: PluginRuntimeRequest): Promise<Result<unknown, string>> => {
     if (request.type === 'loopback-fetch') {
@@ -195,12 +195,23 @@ export function createPluginRuntimeHandler(
         ? PLUGIN_SETTINGS_PREFIX + request.pluginId
         : PLUGIN_DATA_PREFIX + request.pluginId;
       try {
+        if (verifyDraftExists && (request.type === 'plugin-storage-set' || request.type === 'plugin-storage-remove'
+          || request.type === 'plugin-storage-clear' || request.type === 'plugin-settings-set')) {
+          const draftKey = PLUGIN_DRAFT_PREFIX + request.pluginId;
+          const draftLoaded = await storage.get(draftKey);
+          if (!Object.hasOwn(draftLoaded, draftKey)) return failure('not-found');
+        }
         const loaded = await storage.get(storageKey);
         const current = isObject(loaded[storageKey]) ? { ...loaded[storageKey] } : {};
         switch (request.type) {
           case 'plugin-storage-get':
           case 'plugin-settings-get':
             return success(current);
+          case 'plugin-storage-keys':
+            return success(Object.keys(current));
+          case 'plugin-storage-clear':
+            await storage.remove(storageKey);
+            return success(undefined);
           case 'plugin-storage-set': {
             if (!Object.hasOwn(current, request.key) && Object.keys(current).length >= MAX_PLUGIN_STORAGE_KEYS) {
               return failure('storage-limit');
@@ -219,6 +230,7 @@ export function createPluginRuntimeHandler(
           }
           case 'plugin-settings-set': {
             const next = { ...current, ...request.values };
+            if (utf8Encoder.encode(JSON.stringify(next)).byteLength > MAX_PLUGIN_SETTINGS_BYTES) return failure('storage-limit');
             await storage.set({ [storageKey]: next });
             return success(next);
           }

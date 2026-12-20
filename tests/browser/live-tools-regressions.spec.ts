@@ -5,6 +5,72 @@ import { dismissFirstRunWelcome, useLinearFixture, verdictFill } from './extensi
 
 const reviewUrl = 'https://www.counter-strike.net/vacnet/clips';
 
+test('daily goal counts one local review, not retries, and notifies once', async () => {
+  const context = await openReviewFixture();
+  try {
+    const page = context.pages()[0]!;
+    const stats = page.locator('vacnet-live-tools').getByRole('button', { name: 'Statistics', exact: true });
+    const panel = page.locator('vacnet-live-panel');
+    const plugins = page.locator('vacnet-live-tools').getByRole('button', { name: 'Plugins', exact: true });
+    const close = panel.getByRole('button', { name: 'Close panel' });
+    const target = panel.getByLabel('Clips per day');
+    await stats.click();
+    await expect(target).toHaveCount(0);
+    await close.click();
+    await plugins.click();
+    await panel.getByRole('button', { name: 'Store', exact: true }).click();
+    await panel.getByRole('button', { name: 'Statistics', exact: true }).click();
+    await expect(panel.getByRole('listitem')).toHaveCount(2);
+    const goalItem = panel.getByRole('listitem').filter({ hasText: 'Daily goal' });
+    await expect(goalItem).toBeVisible();
+    await goalItem.getByRole('button', { name: 'Install', exact: true }).click();
+    await expect(panel.getByRole('searchbox')).toHaveCount(0);
+    await panel.getByRole('button', { name: 'Install', exact: true }).click();
+    await expect(panel.getByText('Running', { exact: true })).toBeVisible();
+    await expect(target).toHaveValue('10');
+    await target.fill('3');
+    await target.press('Tab');
+    await close.click();
+    await stats.click();
+    await expect(target).toHaveValue('3');
+    await target.fill('1');
+    await panel.getByRole('button', { name: 'Apply', exact: true }).click();
+    await expect(panel.getByRole('progressbar', { name: 'Daily goal' })).toHaveAttribute('max', '1');
+    await panel.getByRole('button', { name: 'Close panel' }).click();
+    await page.evaluate(() => document.dispatchEvent(new Event('fixture:watched')));
+    await page.locator('input[name=cheating][value=negative]').press('Space');
+    await page.locator('#submitVerdictButton').click();
+    await expect(page.locator('vacnet-live-overlay').getByText(/Daily goal reached/)).toBeVisible();
+    await expect(stats).toContainText('🔥');
+    await page.locator('input[name=cheating][value=skip]').press('Space');
+    await page.locator('#submitVerdictButton').click();
+    await stats.click();
+    await expect(panel.getByText('1 / 1', { exact: true })).toBeVisible();
+    await expect(panel.getByText('Day streak · 1')).toBeVisible();
+    await page.screenshot({ path: 'artifacts/portal/daily-goal.png' });
+    await page.reload();
+    await stats.click();
+    await expect(target).toHaveValue('1');
+    await expect(page.locator('vacnet-live-overlay').getByText(/Daily goal reached/)).toHaveCount(0);
+    await close.click();
+    await plugins.click();
+    await expect(target).toHaveValue('1');
+    await panel.getByRole('switch').click();
+    await expect(stats).not.toContainText('🔥');
+    await close.click();
+    await stats.click();
+    await expect(target).toHaveCount(0);
+    await close.click();
+    await plugins.click();
+    await panel.getByRole('switch').click();
+    await expect(stats).toContainText('🔥');
+    await close.click();
+    await stats.click();
+    await expect(panel.getByText('1 / 1', { exact: true })).toBeVisible();
+    await expect(page.locator('vacnet-live-overlay').getByText(/Daily goal reached/)).toHaveCount(0);
+  } finally { await context.close(); }
+});
+
 test('restoring presets requires manual confirmation and retries replace the local attempt', async () => {
   const context = await openReviewFixture();
   try {
@@ -448,6 +514,51 @@ test('moves an existing preset to a new slot during edit', async () => {
   }
 });
 
+test('auto-verdict fills untouched four-category defaults and keeps manual changes', async () => {
+  const context = await openReviewFixture('ru-RU');
+  try {
+    const page = context.pages()[0]!;
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    await page.goto(reviewUrl + '?format=legacy');
+    const auto = page.getByRole('button', { name: 'Автовердикт', exact: true });
+    await expect(auto).toHaveAttribute('aria-pressed', 'false');
+    await expect(page.locator('video')).toHaveJSProperty('duration', 8);
+    const answers = ['aim-negative', 'wall-positive', 'bhop-skip', 'bot-negative'];
+    for (const id of answers) await page.locator('#' + id).press('Space');
+    await page.locator('#submitVerdictButton').click();
+    await expect(page.locator('.vacnet-clip-details [data-field="clipStatus"]')).toHaveText('Повтор');
+
+    // A new task for the same segment starts with all four native "Unclear" options checked.
+    const repeatTask = (id: string) => page.evaluate((taskId) => {
+      delete document.body.dataset.submitted;
+      document.querySelector('#detailsModalContent a')!.textContent = taskId;
+      for (const input of document.querySelectorAll<HTMLInputElement>('.verdictbuttons input[value=skip]')) {
+        input.checked = true;
+      }
+      document.querySelector<HTMLInputElement>('input[name=verdict_task]')!.value = 'synthetic-repeat-' + taskId;
+    }, id);
+    await repeatTask('12346');
+    const card = page.locator('vacnet-live-repeat');
+    const apply = card.getByRole('button', { name: 'Выбрать предыдущий ответ' });
+    const applied = card.getByRole('button', { name: 'Подставлено' });
+    await expect(apply).toBeVisible();
+    await expect(page.locator('.verdictbuttons input[value=skip]:checked')).toHaveCount(4);
+    await auto.click();
+    await expect(applied).toBeDisabled();
+    for (const id of answers) await expect(page.locator('#' + id)).toBeChecked();
+    await expect(page.locator('body')).not.toHaveAttribute('data-submitted');
+    await page.locator('.verdict-column').screenshot({ path: 'artifacts/portal/auto-verdict-ru.png', animations: 'disabled' });
+
+    for (const id of ['aim-skip', 'wall-skip', 'bot-skip']) await page.locator('#' + id).press('Space');
+    await expect(apply).toBeEnabled();
+    await expect(page.locator('.verdictbuttons input[value=skip]:checked')).toHaveCount(4);
+    await repeatTask('12347');
+    await expect(applied).toBeDisabled();
+    for (const id of answers) await expect(page.locator('#' + id)).toBeChecked();
+    await expect(page.locator('body')).not.toHaveAttribute('data-submitted');
+  } finally { await context.close(); }
+});
+
 test('keeps match details in a single sortable history list, and derives clip novelty when omitted', async () => {
   const context = await openReviewFixture();
   try {
@@ -578,6 +689,10 @@ test('keeps match details in a single sortable history list, and derives clip no
     const repeatBox = (await repeatCard.boundingBox())!;
     expect(repeatBox.x).toBeGreaterThanOrEqual(detailsBox.x + detailsBox.width - 1);
     expect(Math.abs(repeatBox.y - detailsBox.y)).toBeLessThanOrEqual(2);
+    const total = (await page.locator('.vacnet-reviewed-total').boundingBox())!;
+    const column = (await page.locator('.verdict-column').boundingBox())!;
+    expect(total.x + total.width / 2).toBeCloseTo(column.x + column.width / 2, 0);
+    expect(total.y).toBeGreaterThanOrEqual(Math.max(detailsBox.y + detailsBox.height, repeatBox.y + repeatBox.height));
     await repeatCard.getByRole('button', { name: 'Use previous answers' }).click();
     await expect(page.locator('input[name=cheating][value=negative]')).toBeChecked();
     await expect(repeatCard.getByRole('button', { name: 'Applied' })).toBeDisabled();
@@ -605,6 +720,8 @@ test('provides deduplication and matchTimestamp to plugins and supports submit b
     await panel.getByRole('button', { name: 'New plugin' }).click();
     await panel.getByRole('textbox', { name: 'Identifier' }).fill('badclip-assistant');
     await panel.getByRole('textbox', { name: 'Name' }).fill('BadClip Assistant');
+    await panel.getByLabel('Read history totals and repeats').check();
+    await panel.getByLabel('Submit verdicts or report clips').check();
     await panel.getByRole('textbox', { name: 'Plugin code (JavaScript)' }).fill(`
       let lastEvent = null;
       function renderCard() {
@@ -623,6 +740,8 @@ test('provides deduplication and matchTimestamp to plugins and supports submit b
       });
       renderCard();
     `);
+    await expect(panel.getByRole('button', { name: 'Save and apply' })).toBeDisabled();
+    await panel.getByLabel('I allow this code').check();
     await panel.getByRole('button', { name: 'Save and apply' }).click();
     await expect(panel.getByText('Running', { exact: true })).toBeVisible();
     await panel.getByRole('button', { name: 'Close panel' }).click();
@@ -826,6 +945,7 @@ test('isolates plugin events, clears removed plugin artifacts on edit/delete, an
 
     // Create plugin Alpha with CSS, review card, and bounded numeric setting.
     await panel.getByRole('button', { name: 'New plugin' }).click();
+    await panel.getByLabel('Change page styles').check();
     await panel.getByRole('textbox', { name: 'Identifier' }).fill('plugin-alpha');
     await panel.getByRole('textbox', { name: 'Name' }).fill('Plugin Alpha');
     await panel.getByRole('textbox', { name: 'Plugin code (JavaScript)' }).fill(`
@@ -909,6 +1029,7 @@ test('isolates plugin events, clears removed plugin artifacts on edit/delete, an
     await expect(page.locator('style[data-vacnet-plugin-css="plugin-alpha"]')).toHaveCount(0);
 
     // Deleting Alpha and recreating it must not resurrect cached settingValues from memory.
+    await alphaRow.getByRole('button', { name: 'Manage' }).click();
     await alphaRow.getByRole('button', { name: 'Delete' }).click();
     await alphaRow.getByRole('button', { name: 'Confirm' }).click();
     await expect(panel.locator('li')).toHaveCount(1);
@@ -1066,6 +1187,177 @@ test('renders compact color-coded 4-category segments without skip clip button a
   } finally {
     await context.close();
   }
+});
+
+test('rejects unauthorized plugin actions and accepts explicit package permissions only', async () => {
+  const context = await openReviewFixture();
+  try {
+    const page = context.pages()[0]!;
+    const panel = page.locator('vacnet-live-panel');
+    await page.locator('vacnet-live-tools').getByRole('button', { name: 'Plugins', exact: true }).click();
+    const pkg = {
+      id: 'readonly', name: 'Read only', author: 'Fixture', version: '1', apiVersion: 2,
+      permissions: ['ui.cards'], settings: { limit: 6 },
+      source: `
+        await vacnet.settings.define([{ key: 'limit', label: 'Imported limit', type: 'number', default: 1 }]);
+        vacnet.on('clip-loaded', () => { throw Error('Clip should be private'); });
+        for (const run of [() => vacnet.emitReviewCommand({ type: 'submit', badClip: true }),
+          () => vacnet.net.fetch('http://localhost/'), () => vacnet.player.seek(3),
+          () => vacnet.player.getState()]) {
+          try { await run(); throw Error('Permission not checked'); }
+          catch (err) { if (!err.message.includes('Permission denied')) throw err; }
+        }
+        vacnet.dom.addCss('body { --forbidden: 1 }');
+        vacnet.log('done');
+      `,
+    };
+    await panel.locator('input[type=file]').setInputFiles({
+      name: 'test.vacplugin', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(pkg)),
+    });
+    await panel.getByLabel('Include settings').check();
+    await panel.getByRole('button', { name: 'Install', exact: true }).click();
+    await expect(panel.getByText('Running', { exact: true })).toBeVisible();
+    await expect(panel.getByLabel('Imported limit')).toHaveValue('6');
+    await expect(page.locator('style[data-vacnet-plugin-css="readonly"]')).toHaveCount(0);
+    await panel.getByRole('button', { name: 'Logs' }).click();
+    await expect(panel.getByText(/Permission denied/)).toHaveCount(5);
+    await panel.getByLabel('Errors only').check();
+    await expect(panel.getByText('done')).toHaveCount(0);
+    await panel.getByRole('button', { name: 'Clear' }).click();
+    await expect(panel.getByRole('listitem')).toHaveCount(0);
+  } finally { await context.close(); }
+});
+
+test('migrates a disabled-by-default 5.0 draft, isolates reloads and disables repeated failures', async () => {
+  const context = await openReviewFixture();
+  try {
+    const page = context.pages()[0]!;
+    const worker = context.serviceWorkers()[0] ?? await context.waitForEvent('serviceworker');
+    await worker.evaluate(async () => {
+      const scope = globalThis as unknown as {
+        chrome: { storage: { local: { set(values: Record<string, unknown>): Promise<void> } } };
+      };
+      await scope.chrome.storage.local.set({
+        'vacnet.live.plugin-draft.old': { id: 'old', name: 'Old', version: '1', enabled: true,
+          source: "const data = await vacnet.storage.get(); vacnet.log('started ' + data.saved);" },
+        'vacnet.live.plugin-data.old': { saved: 17 },
+      });
+    });
+    const panel = page.locator('vacnet-live-panel');
+    await page.locator('vacnet-live-tools').getByRole('button', { name: 'Plugins', exact: true }).click();
+    await expect(panel.getByText('Review permissions to run')).toBeVisible();
+    await expect(panel.getByRole('switch')).not.toBeChecked();
+    await panel.getByRole('switch').click();
+    await expect(panel.getByLabel('Submit verdicts or report clips')).not.toBeChecked();
+    await panel.getByRole('button', { name: 'Save and apply' }).click();
+    await expect(panel.getByText('Running')).toBeVisible();
+    await panel.getByRole('button', { name: 'Manage' }).click();
+    const download = page.waitForEvent('download');
+    await panel.getByRole('button', { name: 'Export' }).click();
+    const file = await download;
+    expect(file.suggestedFilename()).toBe('old.vacplugin');
+    const json = JSON.parse(await readFile(await file.path(), 'utf8'));
+    expect(json).toMatchObject({ id: 'old', apiVersion: 1, permissions: [] });
+    expect(json).not.toHaveProperty('settings');
+    expect(json).not.toHaveProperty('enabled');
+    await panel.getByRole('button', { name: 'New plugin' }).click();
+    await panel.getByLabel('Identifier', { exact: true }).fill('broken');
+    await panel.getByLabel('Name', { exact: true }).fill('Broken');
+    await panel.getByLabel('Plugin code (JavaScript)').fill("throw Error('fixture error')");
+    await panel.getByRole('button', { name: 'Save and apply' }).click();
+    const broken = panel.getByRole('listitem').filter({ hasText: 'Broken' });
+    await expect(broken.getByText(/fixture error/)).toBeVisible();
+    await broken.getByRole('button', { name: 'Manage' }).click();
+    for (let i = 0; i < 2; i++) {
+      await broken.getByRole('button', { name: 'Restart' }).click();
+      if (i === 0) await expect(broken.getByText(/fixture error/)).toBeVisible();
+    }
+    await expect(broken.getByRole('switch')).not.toBeChecked();
+    await expect(broken.getByText(/fixture error/)).toBeVisible();
+    await panel.getByRole('button', { name: 'Logs' }).click();
+    await expect(panel.getByText('started 17')).toHaveCount(1);
+    await expect(panel.getByText('fixture error')).toHaveCount(3);
+  } finally { await context.close(); }
+});
+
+test('shows localized plugin permissions and search in the Russian store on narrow screens', async () => {
+  const context = await openReviewFixture('ru-RU');
+  try {
+    const page = context.pages()[0]!;
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const panel = page.locator('vacnet-live-panel');
+    await page.locator('vacnet-live-tools').getByRole('button', { name: 'Плагины', exact: true }).click();
+    await panel.getByRole('button', { name: 'Магазин' }).click();
+    await expect(panel.getByRole('listitem')).toHaveCount(13);
+    await page.screenshot({ path: 'artifacts/portal/plugins-ru-library.png' });
+    await panel.getByRole('searchbox').fill('таймер');
+    await expect(panel.getByRole('listitem')).toHaveCount(1);
+    await panel.getByRole('button', { name: 'Установить' }).click();
+    await expect(panel.getByText('Читать сведения о клипе')).toBeVisible();
+    await page.setViewportSize({ width: 390, height: 844 });
+    const dialog = panel.getByRole('dialog', { name: 'Плагины' });
+    expect(await dialog.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    await panel.getByRole('button', { name: 'Установить' }).click();
+    await expect(panel.getByText('Работает', { exact: true })).toBeVisible();
+  } finally { await context.close(); }
+});
+
+test('keeps card input focus across text updates, reports duplicate IDs, and installs Auto Slow-Mo and Session Insights', async () => {
+  const context = await openReviewFixture('en-US');
+  try {
+    const page = context.pages()[0]!;
+    const footer = page.locator('vacnet-live-tools');
+    const panel = page.locator('vacnet-live-panel');
+    await footer.getByRole('button', { name: 'Plugins', exact: true }).click();
+
+    // Install Auto Slow-Mo and Session Insights from Store.
+    for (const id of ['auto-slow-mo', 'session-insights']) {
+      await panel.getByRole('button', { name: 'Store', exact: true }).click();
+      await panel.getByRole('searchbox').fill(id);
+      await panel.getByRole('button', { name: 'Install', exact: true }).click();
+      await panel.getByRole('button', { name: 'Install', exact: true }).click();
+    }
+    await expect(panel.getByText('Running', { exact: true })).toHaveCount(2);
+
+    // Duplicate ID error message must be explicit, not "Invalid plugin".
+    await panel.getByRole('button', { name: 'New plugin' }).click();
+    await panel.getByLabel('Identifier', { exact: true }).fill('auto-slow-mo');
+    await panel.getByLabel('Name', { exact: true }).fill('Duplicate');
+    await panel.getByLabel('Plugin code (JavaScript)').fill('// dup');
+    await panel.getByRole('button', { name: 'Save and apply' }).click();
+    await expect(panel.getByText('A plugin with this ID is already installed')).toBeVisible();
+    await panel.getByRole('button', { name: 'Cancel' }).click();
+
+    // Auto Slow-Mo button is stateful in the player bar.
+    await expect(page.locator('vacnet-live-player').getByRole('button', { name: 'Slow-Mo' })).toHaveAttribute('aria-pressed', 'true');
+
+    // Card input preserves typed value and focus even when card.text updates repeatedly.
+    await panel.getByRole('button', { name: 'New plugin' }).click();
+    await panel.getByLabel('Identifier', { exact: true }).fill('notes-focus');
+    await panel.getByLabel('Name', { exact: true }).fill('Notes Focus');
+    await panel.getByLabel('Plugin code (JavaScript)').fill(`
+      let tick = 0;
+      const draw = () => vacnet.ui.setCard({
+        slot: 'review',
+        tone: 'info',
+        title: 'Live Note',
+        text: 'Tick ' + (++tick),
+        input: { id: 'note', label: 'Note', value: '', multiline: true },
+        actions: [{ key: 'save', label: 'Save' }],
+      });
+      draw();
+      const id = setInterval(draw, 250);
+      return () => clearInterval(id);
+    `);
+    await panel.getByRole('button', { name: 'Save and apply' }).click();
+    await panel.getByRole('button', { name: 'Close panel' }).click();
+    const reviewCard = page.locator('vacnet-live-review-cards').getByRole('region', { name: 'Live Note' });
+    const noteBox = reviewCard.getByLabel('Note');
+    await noteBox.fill('Keep me focused');
+    await expect(reviewCard.getByText(/Tick [2-9]/)).toBeVisible();
+    await expect(noteBox).toHaveValue('Keep me focused');
+    await expect(noteBox).toBeFocused();
+  } finally { await context.close(); }
 });
 
 async function openReviewFixture(locale = 'en-US') {

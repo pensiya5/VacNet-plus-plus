@@ -1,4 +1,5 @@
 import { isClipMetadata } from '../domain/clipMetadata';
+import { isGoal, isGoalStreak } from '../domain/dailyGoal';
 import { isMatchUrl, limitHistory, type HistoryRecord } from '../domain/history';
 import { isPublishedTaskId, REVIEW_VERDICT_GROUPS } from '../domain/task';
 import { isVerdictSelection, matchesVerdictGroups, PRESET_COLORS, type PresetColor, type Verdict, type VerdictPreset } from '../domain/verdict';
@@ -29,6 +30,7 @@ export const DEFAULT_REVIEW_APPEARANCE: ReviewAppearance = {
 };
 
 export interface StorageState {
+  goalStreak?: import('../domain/dailyGoal').GoalStreak;
   schemaVersion: typeof CURRENT_SCHEMA_VERSION;
   history: HistoryRecord[];
   historyRepeats?: number;
@@ -39,6 +41,7 @@ export interface StorageState {
     instantSubmit: boolean;
     /** Kept for compatibility with readers of v2 backups. */
     autoCheckUpdates: true;
+    dailyGoal?: number;
     presetsEnabled: boolean;
     player: PlayerPreferences;
     reviewAppearance: ReviewAppearance;
@@ -130,6 +133,7 @@ export function parseStorageState(input: unknown): Result<StorageState, SchemaEr
   const appearance = isObject(storedAppearance) && storedAppearance.theme === 'carbon-amber'
     ? { ...storedAppearance, theme: 'linear' } : storedAppearance;
   if (!isObject(input.settings)
+    || (input.settings.dailyGoal !== undefined && !isGoal(input.settings.dailyGoal))
     || (input.settings.locale !== 'ru' && input.settings.locale !== 'en')
     || typeof input.settings.instantSubmit !== 'boolean'
     || (input.settings.autoCheckUpdates !== undefined && typeof input.settings.autoCheckUpdates !== 'boolean')
@@ -148,11 +152,14 @@ export function parseStorageState(input: unknown): Result<StorageState, SchemaEr
   return success({
     schemaVersion: CURRENT_SCHEMA_VERSION,
     history,
+    ...(isGoalStreak(input.goalStreak)
+      ? { goalStreak: { day: input.goalStreak.day, days: input.goalStreak.days } } : {}),
     ...(typeof input.historyRepeats === 'number' && Number.isSafeInteger(input.historyRepeats) && input.historyRepeats >= 0
       ? { historyRepeats: input.historyRepeats } : {}),
     presets: input.presets,
     settings: {
       locale: input.settings.locale,
+      ...(input.settings.dailyGoal !== undefined ? { dailyGoal: input.settings.dailyGoal } : {}),
       instantSubmit: input.settings.instantSubmit,
       autoCheckUpdates: true,
       presetsEnabled: input.settings.presetsEnabled ?? true,

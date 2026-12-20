@@ -47,6 +47,7 @@ async function interceptNativeReview(context: BrowserContext) {
   await context.route('**/*', (route) => {
     const url = new URL(route.request().url());
     if (url.protocol === 'chrome-extension:') return route.continue();
+    if (process.env.VACNET_STORE_TEST === '1' && url.origin === 'http://127.0.0.1:47815') return route.continue();
     if (url.origin !== 'https://www.counter-strike.net' || route.request().method() !== 'GET') return route.abort();
     if (url.pathname === '/vacnet/clips' || url.pathname === '/vacnet/view') {
       return route.fulfill({ contentType: 'text/html', body: html });
@@ -134,6 +135,153 @@ test('keeps appearance settings across reload and restores focus when closing pa
   } finally {
     await context.close();
   }
+});
+
+test('installs eight review tools and restores playback after temporary controls', async () => {
+  test.slow();
+  const context = await openNativeContext('en-US');
+  try {
+    await interceptNativeReview(context);
+    const page = context.pages()[0] ?? await context.newPage();
+    await page.goto('https://www.counter-strike.net/vacnet/clips');
+    const footer = page.locator('vacnet-live-tools');
+    const panel = page.locator('vacnet-live-panel');
+    await footer.getByRole('button', { name: 'Plugins', exact: true }).click();
+    const tools = ['magnifier', 'hold-slow-motion', 'mouse-control', 'custom-hotkeys',
+      'custom-background', 'sound-pack', 'streamer-mode', 'sound-booster'];
+    for (const [index, id] of tools.entries()) {
+      await panel.getByRole('button', { name: 'Store', exact: true }).click();
+      if (!index) {
+        await page.screenshot({ path: 'artifacts/portal/store.png' });
+        await panel.getByRole('button', { name: 'Audio', exact: true }).click();
+        await expect(panel.getByRole('listitem')).toHaveCount(2);
+        await panel.getByRole('button', { name: 'All', exact: true }).click();
+        if (process.env.VACNET_STORE_TEST === '1') {
+          await panel.locator('summary').filter({ hasText: 'Catalog URL' }).click();
+          await panel.getByRole('button', { name: 'Load from link' }).click();
+        }
+      }
+      if (process.env.VACNET_STORE_TEST === '1') await expect(panel.locator('summary')).toContainText('Connected');
+      await panel.getByRole('searchbox').fill(id);
+      const install = panel.getByRole('button', { name: 'Install', exact: true });
+      await install.click();
+      await expect(panel.getByRole('searchbox')).toHaveCount(0);
+      await install.click();
+      await expect(panel.getByText('Running', { exact: true })).toHaveCount(index + 1);
+    }
+    await panel.getByRole('searchbox').fill('custom-hotkeys');
+    await panel.getByLabel('Forward 5 s').selectOption('V');
+    // Duplicate hotkey must be rejected and revert the <select> visually.
+    await panel.getByLabel('Forward 5 s').selectOption('P');
+    await expect(panel.getByLabel('Forward 5 s')).toHaveValue('V');
+    await panel.getByRole('searchbox').fill('sound-pack');
+    const wav = Buffer.alloc(844, 128);
+    Buffer.from('524946464403000057415645666d74201000000001000100401f0000401f0000010008006461746120030000', 'hex').copy(wav);
+    await panel.getByRole('listitem').locator('input[type=file]').first().setInputFiles({
+      name: 'short.wav', mimeType: 'audio/wav', buffer: wav,
+    });
+    await expect(panel.getByRole('button', { name: 'Remove file' })).toBeVisible();
+    await panel.getByRole('button', { name: 'Preview sound' }).first().click();
+    await panel.getByRole('button', { name: 'Remove file' }).click();
+    await expect(panel.getByRole('button', { name: 'Remove file' })).toHaveCount(0);
+    await panel.getByRole('searchbox').fill('custom-background');
+    await panel.getByRole('listitem').locator('input[type=file]').setInputFiles('public/icons/48.png');
+    await expect(panel.getByRole('button', { name: 'Remove file' })).toBeVisible();
+    await expect(page.locator('[data-vacnet-background]')).toBeVisible();
+    await page.screenshot({ path: 'artifacts/portal/custom-background.png' });
+    await panel.getByRole('switch').click();
+    await expect(page.locator('[data-vacnet-background]')).toHaveCount(0);
+    await expect(page.locator('.vacnet-nickname')).toBeHidden();
+    await expect(page.locator('.PageHeader a[href*="/oauth/logout"]')).toBeVisible();
+    await panel.getByRole('button', { name: 'Close panel' }).click();
+    await expect(page.locator('.vacnet-clip-details')).toHaveCSS('display', 'none');
+    const verdict = page.locator('.verdict-column');
+    const bottomGap = (selector: string) => verdict.evaluate((box, selector) =>
+      box.getBoundingClientRect().bottom - box.querySelector(selector)!.getBoundingClientRect().bottom, selector);
+    await expect.poll(() => bottomGap('.verdictbuttons')).toBeLessThan(32);
+    await page.screenshot({ path: 'artifacts/portal/streamer-verdict.png' });
+    await page.evaluate(() => document.dispatchEvent(new Event('fixture:watched')));
+    await page.locator('input[name=cheating][value=negative]').press('Space');
+    await expect(page.locator('#submitVerdictButton')).toBeVisible();
+    await expect.poll(() => bottomGap('#submitVerdictButton')).toBeLessThan(32);
+    await page.locator('#backbutton').click();
+    const video = page.locator('video').first();
+    await video.evaluate((v: HTMLVideoElement) => {
+      v.pause();
+      v.currentTime = 0;
+      document.body.tabIndex = -1;
+      document.body.focus();
+    });
+    // Standalone Shift slows down; Shift with Alt (layout switch) does not.
+    await page.keyboard.down('Alt');
+    await page.keyboard.down('Shift');
+    await expect(video).toHaveJSProperty('playbackRate', 1);
+    await page.keyboard.up('Shift');
+    await page.keyboard.up('Alt');
+    await page.keyboard.down('Shift');
+    await expect(video).toHaveJSProperty('playbackRate', 0.25);
+    await page.keyboard.up('Shift');
+    await expect(video).toHaveJSProperty('playbackRate', 1);
+    await page.keyboard.press('v');
+    await expect(video).toHaveJSProperty('currentTime', 5);
+    await video.hover({ force: true });
+    await page.mouse.wheel(0, 100);
+    await expect(video).toHaveJSProperty('currentTime', 3);
+    await page.mouse.down({ button: 'right' });
+    await expect(page.locator('[data-vacnet-lens]')).toBeVisible();
+    await page.mouse.up({ button: 'right' });
+    await expect(page.locator('[data-vacnet-lens]')).toHaveCount(0);
+    await footer.getByRole('button', { name: 'Plugins', exact: true }).click();
+    await panel.getByRole('searchbox').fill('streamer-mode');
+    await panel.getByRole('switch').click();
+    await expect(page.locator('[data-vacnet-streaming]')).toHaveCount(0);
+    await panel.getByRole('button', { name: 'Close panel' }).click();
+    await expect(page.locator('.vacnet-clip-details')).toBeVisible();
+  } finally { await context.close(); }
+});
+
+test('installs the timer and video filters and preserves the timer when resetting filters', async () => {
+  test.slow();
+  const context = await openNativeContext('en-US');
+  try {
+    await interceptNativeReview(context);
+    const page = context.pages()[0] ?? await context.newPage();
+    await page.goto('https://www.counter-strike.net/vacnet/clips');
+    const footer = page.locator('vacnet-live-tools');
+    const panel = page.locator('vacnet-live-panel');
+    await footer.getByRole('button', { name: 'Plugins', exact: true }).click();
+    for (let i = 0; i < 2; i++) {
+      await panel.getByRole('button', { name: 'Store', exact: true }).click();
+      await expect(panel.getByRole('listitem')).toHaveCount(13);
+      await panel.getByRole('searchbox').fill(i === 0 ? 'review-timer' : 'video-filters');
+      await panel.getByRole('button', { name: 'Install', exact: true }).first().click();
+      await expect(panel.getByText('Submit verdicts or report clips')).toHaveCount(0);
+      if (i === 1) await page.screenshot({ path: 'artifacts/portal/plugins-install.png' });
+      await panel.getByRole('button', { name: 'Install', exact: true }).click();
+      await expect(panel.getByText('Running', { exact: true })).toHaveCount(i + 1);
+    }
+    const controls = page.locator('[aria-label="Playback controls"]');
+    await expect(controls.getByRole('slider', { name: 'Seek' })).toBeVisible();
+    expect((await controls.boundingBox())!.height).toBeLessThan(70);
+    await page.screenshot({ path: 'artifacts/portal/plugins-51.png' });
+    await panel.getByRole('searchbox').fill('video-filters');
+    await panel.getByLabel('Brightness %').fill('130');
+    await panel.getByLabel('Brightness %').dispatchEvent('change');
+    await expect(page.locator('video').first()).toHaveCSS('filter', /brightness\(1\.3\)/);
+    await panel.getByRole('button', { name: 'Manage' }).click();
+    await panel.getByRole('button', { name: 'Restart', exact: true }).click();
+    await expect(panel.getByLabel('Brightness %')).toHaveValue('130');
+    await panel.getByRole('button', { name: 'Reset data and settings' }).click();
+    await panel.getByRole('button', { name: 'Permanently erase plugin data?' }).click();
+    await expect(panel.getByLabel('Brightness %')).toHaveValue('100');
+    await panel.getByRole('button', { name: 'Close panel' }).click();
+    await footer.getByRole('button', { name: 'Developer metrics', exact: true }).click();
+    await expect(panel.getByRole('region', { name: 'Review timer' })).toContainText('Current clip');
+    await page.reload();
+    await footer.getByRole('button', { name: 'Plugins', exact: true }).click();
+    await expect(panel.getByText('Running', { exact: true })).toHaveCount(2);
+    await expect(panel.getByLabel('Brightness %')).toHaveValue('100');
+  } finally { await context.close(); }
 });
 
 test('preserves the newer plugin draft when another tab submits a stale edit', async () => {
@@ -929,7 +1077,7 @@ test('keeps compact verdict, rich clip details, 7-button toolbar and 5 footer li
     // Panel transition respects reduced-motion.
     const statsBtn = footer.getByRole('button', { name: 'Статистика', exact: true });
     await statsBtn.click();
-    const panelBody = page.locator('vacnet-live-panel section > div');
+    const panelBody = page.locator('vacnet-live-panel section[role=dialog] > div');
     await expect(panelBody).toHaveCSS('transition-duration', '0.15s, 0.15s');
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await expect(panelBody).toHaveCSS('transition-duration', '0s');
@@ -1284,6 +1432,8 @@ test('manual seeks stay outside the portal loop in both directions', async () =>
     const seek = page.locator('vacnet-live-player').getByRole('slider', { name: 'Seek' });
     await expect(seek).toBeEnabled();
     await expect.poll(time).toBeCloseTo(3);
+    // The first timer seek can precede the player's timeupdate. Home on a slider still at zero emits no input.
+    await expect(seek).toHaveValue('3');
     const waitForLoop = (ticks = 3) => page.evaluate(async count => {
       for (let i = 0; i < count; i++) {
         await new Promise(resolve => document.addEventListener('fixture:tick', resolve, { once: true }));

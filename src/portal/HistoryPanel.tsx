@@ -1,5 +1,6 @@
 import { useState } from 'preact/hooks';
 import { createPortal } from 'preact/compat';
+import { browser } from 'wxt/browser';
 import { isMatchUrl, selectHistory, type HistoryFilters, type HistoryRecord } from '../domain/history';
 import { formatClipTimestamp } from '../domain/webmMetadata';
 import { VERDICT_IDS, type VerdictId } from '../domain/verdict';
@@ -7,7 +8,8 @@ import { liveCopy } from '../i18n/liveCopy';
 import { messages, verdictGroupLabel, verdictLabel, type Locale } from '../i18n/messages';
 import type { StorageState } from '../storage/schema';
 import { exportHistory } from '../storage/historyV4';
-import { exportStorageState, MAX_IMPORT_BYTES, parseImport } from '../storage/transfer';
+import { exportStorageState, MAX_IMPORT_BYTES, parseImport, type BackupPluginEntry } from '../storage/transfer';
+import { isStoredPluginDraft, PLUGIN_DRAFT_PREFIX, PLUGIN_SETTINGS_PREFIX, validSettings } from './plugins/pluginDrafts';
 import { loadLiveState } from './useLiveState';
 import type { ReviewCommand } from './reviewProtocol';
 import { LiveIcon } from './LiveIcon';
@@ -99,6 +101,29 @@ export function HistoryPanel({
 
   const [historyOnly, setHistoryOnly] = useState(false);
 
+  async function readPluginsForBackup(): Promise<BackupPluginEntry[] | undefined> {
+    if (import.meta.env.FIREFOX) return undefined;
+    try {
+      const local = browser.storage.local as typeof browser.storage.local & { getKeys?: () => Promise<string[]> };
+      const keys = typeof local.getKeys === 'function'
+        ? (await local.getKeys()).filter((key) => key.startsWith(PLUGIN_DRAFT_PREFIX) || key.startsWith(PLUGIN_SETTINGS_PREFIX))
+        : undefined;
+      if (keys && keys.length === 0) return [];
+      const values = keys ? await local.get(keys) : await local.get(null);
+      return Object.entries(values).flatMap(([key, raw]) => {
+        if (!key.startsWith(PLUGIN_DRAFT_PREFIX) || !isStoredPluginDraft(raw) || key !== PLUGIN_DRAFT_PREFIX + raw.id) return [];
+        const { revision: _revision, ...draft } = raw;
+        const storedSettings = values[PLUGIN_SETTINGS_PREFIX + raw.id];
+        return [{
+          draft,
+          ...(validSettings(storedSettings) ? { settings: storedSettings } : {}),
+        }];
+      });
+    } catch {
+      return undefined;
+    }
+  }
+
   async function exportBackup(full = false) {
     setExportError(false);
     const current = await loadLiveState();
@@ -106,7 +131,8 @@ export function HistoryPanel({
       setExportError(true);
       return;
     }
-    const data = full ? exportStorageState(current.value) : exportHistory(current.value.history, current.value.historyRepeats);
+    const plugins = full ? await readPluginsForBackup() : undefined;
+    const data = full ? exportStorageState(current.value, plugins) : exportHistory(current.value.history, current.value.historyRepeats);
     const file = new Blob([data], { type: 'application/json' });
     const url = URL.createObjectURL(file);
     const link = document.createElement('a');

@@ -9,6 +9,7 @@ interface RunningPlugin {
 }
 
 interface PluginSource {
+  apiVersion: number;
   id: string;
   name: string;
   version: string;
@@ -20,26 +21,19 @@ interface PendingRpc {
   reject: (reason: unknown) => void;
 }
 
-const instances = new Map<string, RunningPlugin>();
+// Each frame receives exactly one source over its own port.
+let current: RunningPlugin | undefined;
 const pendingRpc = new Map<number, PendingRpc>();
 const stateEvents = new Map<PluginEventName, unknown>();
 let hostPort: MessagePort | null = null;
 let rpcId = 0;
-let syncRevision = 0;
-let activeEpoch = 0;
-let syncQueue = Promise.resolve();
 
-function clearPendingRpc(reason: string) {
-  for (const [, entry] of pendingRpc) entry.reject(new Error(reason));
-  pendingRpc.clear();
-}
-
-function callHost(action: string, epoch: number, payload: Record<string, unknown>): Promise<unknown> {
+function callHost(action: string, payload: Record<string, unknown>): Promise<unknown> {
   if (!hostPort) return Promise.reject(new Error('Sandbox port is not connected'));
   const requestId = ++rpcId;
   return new Promise((resolve, reject) => {
     pendingRpc.set(requestId, { resolve, reject });
-    hostPort!.postMessage({ type: 'rpc', epoch, requestId, action, ...payload });
+    hostPort!.postMessage({ type: 'rpc', requestId, action, ...payload });
   });
 }
 
@@ -47,16 +41,13 @@ function post(message: Record<string, unknown>) {
   hostPort?.postMessage(message);
 }
 
-function reportError(pluginId: string, epoch: number, error: unknown) {
+function reportError(pluginId: string, error: unknown) {
   const text = error instanceof Error ? error.message : String(error);
-  post({ type: 'plugin-status', epoch, pluginId, state: 'error', error: text || 'Plugin error' });
+  post({ type: 'plugin-status', pluginId, state: 'error', error: text || 'Plugin error' });
 }
 
 async function stopPlugin(running: RunningPlugin) {
   running.stopped = true;
-  if (instances.get(running.id) === running) {
-    instances.delete(running.id);
-  }
   running.handlers.clear();
   const cleanup = running.cleanup;
   running.cleanup = undefined;
@@ -69,22 +60,43 @@ async function stopPlugin(running: RunningPlugin) {
   }
 }
 
-function failPlugin(instance: RunningPlugin, epoch: number, error: unknown) {
-  if (instance.stopped || instances.get(instance.id) !== instance) return;
+function failPlugin(instance: RunningPlugin, error: unknown) {
+  if (instance.stopped || current !== instance) return;
   void stopPlugin(instance);
-  reportError(instance.id, epoch, error);
+  reportError(instance.id, error);
 }
 
-async function startPlugin(plugin: PluginSource, epoch: number) {
+async function startPlugin(plugin: PluginSource) {
   const handlers = new Map<PluginEventName, Set<(payload: unknown) => void>>();
   const record: RunningPlugin = { id: plugin.id, stopped: false, handlers, ready: false };
-  instances.set(plugin.id, record);
-  const isActive = () => !record.stopped && instances.get(plugin.id) === record && activeEpoch === epoch;
+  current = record;
+  const isActive = () => !record.stopped && current === record;
   const callActiveHost = (action: string, payload: Record<string, unknown>) =>
-    isActive() ? callHost(action, epoch, payload) : Promise.reject(new Error('Plugin stopped'));
+    isActive() ? callHost(action, payload) : Promise.reject(new Error('Plugin stopped'));
 
   const vacnet = Object.freeze({
-    plugin: Object.freeze({ id: plugin.id, name: plugin.name, version: plugin.version }),
+    plugin: Object.freeze({ id: plugin.id, name: plugin.name, version: plugin.version, apiVersion: plugin.apiVersion }),
+    tools: Object.freeze({
+      activate: (id: string) => callActiveHost('activate-tool', { pluginId: plugin.id, id }),
+    }),
+    player: Object.freeze({
+      getState: () => callActiveHost('player-state', { pluginId: plugin.id }),
+      seek: (seconds: number) => callActiveHost('player-command', { pluginId: plugin.id, command: { type: 'seek', seconds } }),
+      setSpeed: (rate: number) => callActiveHost('player-command', { pluginId: plugin.id, command: { type: 'set-speed', rate } }),
+      setLoop: (start: number, end: number) => callActiveHost('set-loop', { pluginId: plugin.id, start, end }),
+      getLoop: () => callActiveHost('get-loop', { pluginId: plugin.id }),
+      clearLoop: () => callActiveHost('clear-loop', { pluginId: plugin.id }),
+      captureFrame: (options: Record<string, unknown> = {}) => callActiveHost('capture-frame', { pluginId: plugin.id, options }),
+    }),
+    history: Object.freeze({
+      getSummary: () => callActiveHost('history-summary', { pluginId: plugin.id }),
+      query: (filter: Record<string, unknown> = {}) => callActiveHost('history-query', { pluginId: plugin.id, filter }),
+    }),
+    session: Object.freeze({
+      get: () => callActiveHost('session-get', { pluginId: plugin.id }),
+      set: (value: unknown) => callActiveHost('session-set', { pluginId: plugin.id, value }),
+      clear: () => callActiveHost('session-clear', { pluginId: plugin.id }),
+    }),
     on(event: PluginEventName, handler: (payload: unknown) => void) {
       if (typeof handler !== 'function' || !isActive()) return () => {};
       const bucket = handlers.get(event) ?? new Set<(payload: unknown) => void>();
@@ -96,6 +108,8 @@ async function startPlugin(plugin: PluginSource, epoch: number) {
       get: () => callActiveHost('storage-get', { pluginId: plugin.id }),
       set: (key: string, value: unknown) => callActiveHost('storage-set', { pluginId: plugin.id, key, value }),
       remove: (key: string) => callActiveHost('storage-remove', { pluginId: plugin.id, key }),
+      keys: () => callActiveHost('storage-keys', { pluginId: plugin.id }),
+      clear: () => callActiveHost('storage-clear', { pluginId: plugin.id }),
     }),
     settings: Object.freeze({
       define: (schema: unknown) => callActiveHost('settings-define', { pluginId: plugin.id, schema }),
@@ -106,16 +120,20 @@ async function startPlugin(plugin: PluginSource, epoch: number) {
         callActiveHost('net-fetch', { pluginId: plugin.id, url, options }),
     }),
     ui: Object.freeze({
+      notify: (text: string) => callActiveHost('notify', { pluginId: plugin.id, text }),
+      copy: (text: string) => callActiveHost('copy', { pluginId: plugin.id, text }),
+      setButtons: (actions: unknown) => callActiveHost('buttons', { pluginId: plugin.id, actions }),
+      setMarkers: (times: unknown) => callActiveHost('markers', { pluginId: plugin.id, times }),
       setCard: (card: unknown) => {
-        if (isActive()) post({ type: 'set-card', epoch, pluginId: plugin.id, card });
+        if (isActive()) post({ type: 'set-card', pluginId: plugin.id, card });
       },
       clearCard: (slot: 'metrics' | 'review' = 'metrics') => {
-        if (isActive()) post({ type: 'clear-card', epoch, pluginId: plugin.id, slot });
+        if (isActive()) post({ type: 'clear-card', pluginId: plugin.id, slot });
       },
     }),
     dom: Object.freeze({
       addCss: (css: string | null) => {
-        if (isActive()) post({ type: 'set-css', epoch, pluginId: plugin.id, css });
+        if (isActive()) post({ type: 'set-css', pluginId: plugin.id, css });
       },
     }),
     emitReviewCommand: (command: unknown) => callActiveHost('review-command', { pluginId: plugin.id, command }),
@@ -126,7 +144,7 @@ async function startPlugin(plugin: PluginSource, epoch: number) {
         if (typeof item === 'string' || typeof item === 'number' || typeof item === 'boolean' || item == null) return item;
         try { return JSON.parse(JSON.stringify(item)) as unknown; } catch { return String(item); }
       });
-      post({ type: 'log', epoch, pluginId: plugin.id, args: safe });
+      post({ type: 'log', pluginId: plugin.id, args: safe });
     },
   });
 
@@ -141,44 +159,28 @@ async function startPlugin(plugin: PluginSource, epoch: number) {
     }
     if (typeof maybeCleanup === 'function') record.cleanup = maybeCleanup as () => unknown;
     record.ready = true;
-    post({ type: 'plugin-status', epoch, pluginId: plugin.id, state: 'running' });
-    for (const [event, payload] of stateEvents) deliverEvent(record, epoch, event, payload);
+    post({ type: 'plugin-status', pluginId: plugin.id, state: 'running' });
+    for (const [event, payload] of stateEvents) deliverEvent(record, event, payload);
   } catch (error) {
-    failPlugin(record, epoch, error);
+    failPlugin(record, error);
   }
 }
 
-function deliverEvent(instance: RunningPlugin, epoch: number, event: PluginEventName, payload: unknown) {
-  if (instance.stopped || instances.get(instance.id) !== instance) return;
+function deliverEvent(instance: RunningPlugin, event: PluginEventName, payload: unknown) {
+  if (instance.stopped || current !== instance) return;
   const bucket = instance.handlers.get(event);
   if (!bucket?.size) return;
   for (const handler of [...bucket]) {
     try {
-      void Promise.resolve(handler(payload)).catch((error) => failPlugin(instance, epoch, error));
+      void Promise.resolve(handler(payload)).catch((error) => failPlugin(instance, error));
     } catch (error) {
-      failPlugin(instance, epoch, error);
+      failPlugin(instance, error);
       break;
     }
   }
 }
 
-function syncPlugins(plugins: PluginSource[], epoch: number) {
-  const revision = ++syncRevision;
-  activeEpoch = epoch;
-  const previous = [...instances.values()];
-  for (const running of previous) running.stopped = true;
-  syncQueue = syncQueue.then(async () => {
-    await Promise.all(previous.map(stopPlugin));
-    if (revision !== syncRevision) return;
-    await Promise.all([...instances.values()].map(stopPlugin));
-    if (revision !== syncRevision) return;
-    for (const plugin of plugins) void startPlugin(plugin, epoch);
-  });
-}
-
 function attachPort(port: MessagePort) {
-  hostPort?.close();
-  clearPendingRpc('Sandbox reconnected');
   hostPort = port;
   port.onmessage = (event) => {
     const data = event.data as Record<string, unknown> | null;
@@ -191,36 +193,41 @@ function attachPort(port: MessagePort) {
       else pending.reject(new Error(typeof data.error === 'string' ? data.error : 'RPC failed'));
       return;
     }
-    if (data.type === 'sync-plugins' && Array.isArray(data.plugins)) {
-      const epoch = typeof data.epoch === 'number' ? data.epoch : activeEpoch + 1;
-      stateEvents.clear();
+    if (data.type === 'start-plugin' && !current && data.plugin) {
       if (Array.isArray(data.events)) {
         for (const [name, payload] of data.events as [PluginEventName, unknown][]) {
           if (PLUGIN_STATE_EVENTS.has(name)) stateEvents.set(name, payload);
         }
       }
-      syncPlugins(data.plugins as PluginSource[], epoch);
+      void startPlugin(data.plugin as PluginSource);
       return;
     }
     if (data.type === 'emit-event' && typeof data.event === 'string') {
       const event = data.event as PluginEventName;
       const stateEvent = PLUGIN_STATE_EVENTS.has(event);
       if (stateEvent) stateEvents.set(event, data.payload);
-      if (typeof data.targetPluginId === 'string') {
-        const target = instances.get(data.targetPluginId);
-        if (target?.ready) deliverEvent(target, activeEpoch, event, data.payload);
-        return;
-      }
-      for (const instance of instances.values()) {
-        if (instance.ready) deliverEvent(instance, activeEpoch, event, data.payload);
-      }
+      if (current?.ready && data.targetPluginId === current.id) deliverEvent(current, event, data.payload);
     }
   };
   port.start();
   post({ type: 'sandbox-ready' });
 }
 
+window.addEventListener('error', event => {
+  if (current) failPlugin(current, event.error ?? event.message);
+});
+window.addEventListener('unhandledrejection', event => {
+  if (current) failPlugin(current, event.reason);
+});
+
+window.addEventListener('pagehide', () => {
+  if (current) void stopPlugin(current);
+  hostPort?.close();
+  pendingRpc.clear();
+});
+
 window.addEventListener('message', (event) => {
+  if (hostPort) return;
   if (event.source !== window.parent) return;
   if (event.data?.type === 'vacnet-sandbox-init' && event.ports[0]) {
     attachPort(event.ports[0]);
