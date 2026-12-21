@@ -16,7 +16,7 @@ The following files are in licenses/ in the extension and public/licenses/ in th
 
 SPDX-License-Identifier: GPL-3.0-only
 
-Modification date: 2026-12-20
+Modification date: 2026-12-21
 
 The intended source repository is <https://github.com/pensiya5/VacNet-plus-plus>. Distribute the corresponding source for this build with the release.
 

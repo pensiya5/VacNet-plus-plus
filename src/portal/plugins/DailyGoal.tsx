@@ -22,6 +22,7 @@ export function useGoal(state: StorageState | undefined, locale: Locale, push: (
     const stop = listenStorageChanges((changes, area) => {
       if (area !== 'local' || !changes[GOAL_PROGRESS_KEY]) return;
       pending = false;
+      if (changes[GOAL_PROGRESS_KEY].newValue === undefined) lastNotifiedRef.current = '';
       setData(changes[GOAL_PROGRESS_KEY].newValue ?? {});
     });
     void browser.storage.local.get(GOAL_PROGRESS_KEY).then(values => {
@@ -33,6 +34,7 @@ export function useGoal(state: StorageState | undefined, locale: Locale, push: (
       pending = false;
       window.clearInterval(timer);
       stop();
+      lastNotifiedRef.current = '';
       setData(undefined);
     };
   }, [enabled]);

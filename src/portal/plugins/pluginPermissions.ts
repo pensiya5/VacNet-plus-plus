@@ -1,6 +1,6 @@
 import type { PluginEventName } from './pluginTypes';
 
-export const toolIds = ["magnifier","hold-slow-motion","mouse-control","sound-booster","custom-hotkeys","streamer-mode","custom-background","sound-pack","daily-goal"] as const;
+export const toolIds = ["magnifier","hold-slow-motion","mouse-control","custom-hotkeys","streamer-mode","custom-background","daily-goal"] as const;
 export type ToolId = typeof toolIds[number];
 
 export const permissions = [

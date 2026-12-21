@@ -1,17 +1,17 @@
-import { useMemo, useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { browser } from 'wxt/browser';
 import { pluginCopy } from '../../i18n/pluginCopy';
 import { legacyGoalDescriptions, storeCopy } from '../../i18n/storeCopy';
-import { PluginStore } from './PluginStore';
+import { LiveIcon } from '../LiveIcon';
+import { pluginIconName, PluginStore } from './PluginStore';
 import { ToolAsset } from './toolAssets';
-import { pluginLibrary } from './pluginLibrary';
 import { permissions } from './pluginPermissions';
 import type { PluginLog } from './pluginHost';
 import { liveCopy } from '../../i18n/liveCopy';
 import { messages, type Locale } from '../../i18n/messages';
 import { isExtensionContextValid, listenStorageChanges, sendRuntimeMessage } from '../browserReview';
 import {
-  exportPackage, parsePackage, PLUGIN_SETTINGS_PREFIX, MAX_PLUGINS, isPluginDraft, isStoredPluginDraft, MAX_PLUGIN_DRAFT_BYTES, PLUGIN_DRAFT_CHANNEL, PLUGIN_DRAFT_PREFIX,
+  exportPackage, parsePackage, PLUGIN_SETTINGS_PREFIX, isPluginDraft, isStoredPluginDraft, MAX_PLUGIN_DRAFT_BYTES, PLUGIN_DRAFT_CHANNEL, PLUGIN_DRAFT_PREFIX,
   type PluginDraft, type PluginDraftRequest, type StoredPluginDraft,
 } from './pluginDrafts';
 import type { PluginRuntimeStatus, PluginSettingField, PluginSettingValue } from './pluginTypes';
@@ -26,14 +26,28 @@ const LETTERS = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'];
 function RangeSettingField({
   field,
   value,
+  onPreview,
   onCommit,
 }: {
   field: Extract<PluginSettingField, { type: 'range' }>;
   value: number;
+  onPreview?: (next: number) => void;
   onCommit: (next: number) => void;
 }) {
   const [draftValue, setDraftValue] = useState(value);
+  const previewTimerRef = useRef<number | undefined>(undefined);
+  const latestPreviewRef = useRef<number | undefined>(undefined);
   useEffect(() => { setDraftValue(value); }, [value]);
+  useEffect(() => () => { window.clearTimeout(previewTimerRef.current); }, []);
+  const schedulePreview = (next: number) => {
+    if (!onPreview) return;
+    latestPreviewRef.current = next;
+    if (previewTimerRef.current !== undefined) return;
+    previewTimerRef.current = window.setTimeout(() => {
+      previewTimerRef.current = undefined;
+      if (latestPreviewRef.current !== undefined) onPreview(latestPreviewRef.current);
+    }, 50);
+  };
   return <label className={styles.field}>
     {field.label}
     <div className={live.pluginRangeRow}>
@@ -43,8 +57,17 @@ function RangeSettingField({
         max={field.max}
         step={field.step ?? 'any'}
         value={draftValue}
-        onInput={(event) => setDraftValue(event.currentTarget.valueAsNumber)}
+        onInput={(event) => {
+          const next = event.currentTarget.valueAsNumber;
+          if (!Number.isFinite(next)) return;
+          const clamped = Math.max(field.min, Math.min(field.max, next));
+          setDraftValue(clamped);
+          schedulePreview(clamped);
+        }}
         onChange={(event) => {
+          window.clearTimeout(previewTimerRef.current);
+          previewTimerRef.current = undefined;
+          latestPreviewRef.current = undefined;
           const next = event.currentTarget.valueAsNumber;
           if (!Number.isFinite(next)) return;
           const clamped = Math.max(field.min, Math.min(field.max, next));
@@ -54,6 +77,61 @@ function RangeSettingField({
       />
       <output>{draftValue}{field.unit ?? ''}</output>
     </div>
+  </label>;
+}
+
+function BufferedNumberSettingField({
+  field,
+  value,
+  integer,
+  onCommit,
+}: {
+  field: Extract<PluginSettingField, { type: 'number' }>;
+  value: number;
+  integer?: boolean;
+  onCommit: (next: number) => void;
+}) {
+  const [draftValue, setDraftValue] = useState(String(value));
+  useEffect(() => { setDraftValue(String(value)); }, [value]);
+  const commit = (rawText: string, input?: HTMLInputElement) => {
+    const raw = rawText.trim();
+    if (!raw) {
+      setDraftValue(String(value));
+      if (input) input.value = String(value);
+      return;
+    }
+    const parsed = Number(raw);
+    if (!Number.isFinite(parsed)) {
+      setDraftValue(String(value));
+      if (input) input.value = String(value);
+      return;
+    }
+    let clamped = parsed;
+    if (field.min !== undefined) clamped = Math.max(field.min, clamped);
+    if (field.max !== undefined) clamped = Math.min(field.max, clamped);
+    if (integer) clamped = Math.round(clamped);
+    const nextText = String(clamped);
+    setDraftValue(nextText);
+    if (input && input.value !== nextText) input.value = nextText;
+    onCommit(clamped);
+  };
+  return <label className={styles.field}>{field.label}
+    <input
+      type="number"
+      step={integer ? 1 : 'any'}
+      min={field.min}
+      max={field.max}
+      value={draftValue}
+      onInput={(event) => setDraftValue(event.currentTarget.value)}
+      onChangeCapture={(event) => commit(event.currentTarget.value, event.currentTarget)}
+      onBlur={(event) => commit(event.currentTarget.value, event.currentTarget)}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter') {
+          event.preventDefault();
+          commit(event.currentTarget.value, event.currentTarget);
+        }
+      }}
+    />
   </label>;
 }
 
@@ -182,24 +260,24 @@ function downloadPlugin(item: StoredPluginDraft, settings?: unknown) {
 
 export function LivePluginDrafts({
   locale,
-  logs, onRestart, onClearLogs, onPreviewSound,
+  logs, onRestart, onClearLogs,
   statuses = {},
   settingSchemas = {},
   settingValues = {},
+  onPreviewSetting,
   onUpdateSetting,
 }: {
   locale: Locale;
-  onPreviewSound: (slot?: string) => void;
   logs: readonly PluginLog[];
   onRestart: (id: string) => void;
   onClearLogs: () => void;
   statuses?: Record<string, PluginRuntimeStatus>;
   settingSchemas?: Record<string, readonly PluginSettingField[]>;
   settingValues?: Record<string, Record<string, PluginSettingValue>>;
+  onPreviewSetting?: (pluginId: string, key: string, value: PluginSettingValue) => boolean;
   onUpdateSetting?: (pluginId: string, key: string, value: PluginSettingValue) => Promise<boolean>;
 }) {
   const ui = pluginCopy(locale);
-  const library = useMemo(() => pluginLibrary(locale), [locale]);
   const [tab, setTab] = useState<'installed' | 'store' | 'logs'>('installed');
   const [query, setQuery] = useState('');
   const [onlyErrors, setOnlyErrors] = useState(false);
@@ -225,7 +303,7 @@ export function LivePluginDrafts({
   const [draft, setDraft] = useState<PluginDraft>();
   const [editing, setEditing] = useState<StoredPluginDraft>();
   const [confirmDeleteId, setConfirmDeleteId] = useState<string>();
-  const [error, setError] = useState<'file' | 'package' | 'storage' | 'conflict' | 'duplicate' | 'limit'>();
+  const [error, setError] = useState<'file' | 'package' | 'storage' | 'conflict' | 'duplicate'>();
   const [busy, setBusy] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
 
@@ -285,7 +363,7 @@ export function LivePluginDrafts({
       }
       const name = file.name.replace(/\.js$/i, '').slice(0, 60);
       const id = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 36).replace(/^-|-$/g, '');
-      open({ ...blank, id, name, apiVersion: 1, permissions: [], source: await file.text() });
+      open({ ...blank, id, name, apiVersion: 2, permissions: [], source: await file.text() });
     } catch {
       setError('file');
     } finally {
@@ -315,7 +393,7 @@ export function LivePluginDrafts({
 
   async function toggleEnabled(item: StoredPluginDraft) {
     if (busy) return;
-    if (!item.permissions) { open({ ...item, enabled: true }, item); return; }
+    if (!item.permissions || item.reviewPermissions) { open({ ...item, enabled: true }, item); return; }
     const enabled = item.enabled === false;
     await writeDraft({
       channel: PLUGIN_DRAFT_CHANNEL,
@@ -335,7 +413,6 @@ export function LivePluginDrafts({
         if (draft) { setTab('installed'); setQuery(''); }
       }
       else if (result?.error === 'conflict') setError(request.expected ? 'conflict' : 'duplicate');
-      else if (result?.error === 'limit') setError('limit');
       else setError('storage');
     } finally {
       setBusy(false);
@@ -366,27 +443,43 @@ export function LivePluginDrafts({
 
   return <div ref={root} className={styles.toolPanel}>
     {!draft && <>
-      <div className={live.pluginTabs}>
+      <div className={live.pluginTabs} role="group" aria-label={copy.plugins}>
         {(['installed', 'store', 'logs'] as const).map(key =>
-          <button type="button" className={action} key={key} aria-pressed={tab === key}
+          <button type="button" className={live.pluginTab} key={key} aria-pressed={tab === key}
             onClick={() => { setTab(key); setQuery(''); setError(undefined); setConfirmDeleteId(undefined); setReset(undefined); }}>
             {ui[key]}
           </button>)}
       </div>
-      <label className={styles.field}>
+      <label className={live.pluginSearch}>
+        <span className={live.pluginSearchIcon} aria-hidden="true"><LiveIcon name="search" /></span>
         <input type="search" aria-label={ui.search} placeholder={ui.search} value={query}
           onInput={event => setQuery(event.currentTarget.value)} />
       </label>
     </>}
     {draft ? <form className={live.pluginEditor} onSubmit={(event) => { event.preventDefault(); void saveDraft(); }}>
-      <p className={styles.muted}>{copy.pluginHelp}</p>
+      <div className={live.pluginNotice}>
+        <span aria-hidden="true"><LiveIcon name="instructions" /></span>
+        <p>{copy.pluginHelp}</p>
+      </div>
       {installing && !inspect ? <div className={live.pluginPreview}>
-        <strong>{draft.name} · v{draft.version}</strong>
-        <small>{draft.author && draft.author + ' · '}{draft.id} · API {draft.apiVersion}</small>
-        <span>{draft.description}</span>
-        {storeInstall && <small>{ui.autoUpdates}</small>}
-        <strong>{ui.rights}</strong>
-        <ul>{draft.permissions?.map(key => <li key={key}>{ui[key]}</li>)}</ul>
+        <div className={live.pluginPreviewHeader}>
+          <div className={live.storeIcon} aria-hidden="true"><LiveIcon name={pluginIconName(draft.id)} /></div>
+          <div className={live.pluginPreviewTitle}>
+            <strong>{draft.name} <span className={live.pluginVersion}>v{draft.version}</span></strong>
+            <small>{draft.author && draft.author + ' · '}{draft.id} · API {draft.apiVersion}</small>
+          </div>
+        </div>
+        {draft.description && <p className={live.pluginDescription}>{draft.description}</p>}
+        {storeInstall && <small className={live.pluginAutoUpdates}>
+          <LiveIcon name="update" />
+          <span>{ui.autoUpdates}</span>
+        </small>}
+        <div className={live.pluginPreviewPerms}>
+          <strong>{ui.rights}</strong>
+          {draft.permissions?.length
+            ? <ul>{draft.permissions.map(key => <li key={key}>{ui[key]}</li>)}</ul>
+            : <span className={styles.muted}>—</span>}
+        </div>
         <button type="button" className={action} onClick={() => setInspect(true)}>{copy.edit} · {copy.pluginSource}</button>
       </div> : <>
       <div className={live.pluginFields}>
@@ -435,15 +528,15 @@ export function LivePluginDrafts({
       </>}
       {importedSettings && <label className={styles.checkbox}><input type="checkbox" checked={withSettings}
         onChange={event => setWithSettings(event.currentTarget.checked)} />{ui.withSettings}</label>}
-      {draft.permissions?.includes('review.submit') && <label className={styles.checkbox}>
+      {draft.permissions?.includes('review.submit') && <label className={styles.checkbox + ' ' + live.pluginConsentBox}>
         <input type="checkbox" checked={consentSubmit} onChange={event => setConsentSubmit(event.currentTarget.checked)} />
         <strong className={styles.error}>{ui.allowSubmit}</strong>
       </label>}
-      {draft.permissions?.includes('media.frame') && <label className={styles.checkbox}>
+      {draft.permissions?.includes('media.frame') && <label className={styles.checkbox + ' ' + live.pluginConsentBox}>
         <input type="checkbox" checked={consentFrame} onChange={event => setConsentFrame(event.currentTarget.checked)} />
         <strong className={styles.error}>{ui.allowFrame}</strong>
       </label>}
-      <div className={styles.actions}>
+      <div className={styles.actions + ' ' + live.pluginEditorActions}>
         <button type="button" className={styles.quiet + ' ' + live.outlineButton} disabled={busy} onClick={() => open()}>{t.cancel}</button>
         {error === 'conflict' && editing && <button type="button" className={styles.quiet + ' ' + live.outlineButton} disabled={busy}
           onClick={() => { setEditing(undefined); setError(undefined); }}>{copy.saveDraftCopy}</button>}
@@ -452,15 +545,21 @@ export function LivePluginDrafts({
         </button>
       </div>
     </form> : tab === 'logs' ? <>
-      <div className={live.pluginActions}>
+      <div className={live.pluginLogToolbar}>
         <label className={styles.checkbox}><input type="checkbox" checked={onlyErrors}
           onChange={event => setOnlyErrors(event.currentTarget.checked)} />{ui.errors}</label>
         <button type="button" className={action} onClick={onClearLogs}>{ui.clear}</button>
       </div>
-      {!entries.length && <p className={styles.muted}>{ui.empty}</p>}
-      <ol className={live.pluginList}>{entries.map((entry, index) =>
-        <li key={index}><small>{new Date(entry.time).toLocaleTimeString(locale)} · {entry.id}</small>
-          <code className={entry.error ? styles.error : styles.muted}>{entry.text}</code></li>)}</ol>
+      {!entries.length
+        ? <p className={live.emptyCard}>{ui.empty}</p>
+        : <ol className={live.pluginLogList}>{entries.map((entry) =>
+          <li key={entry.seq} data-error={entry.error ? 'true' : undefined}>
+            <div className={live.pluginLogMeta}>
+              <code>{entry.id}</code>
+              <time>{new Date(entry.time).toLocaleTimeString(locale)}</time>
+            </div>
+            <code className={entry.error ? live.pluginLogError : live.pluginLogText}>{entry.text}</code>
+          </li>)}</ol>}
     </> : tab === 'store' ? <PluginStore locale={locale} installed={drafts} matches={matches}
       manage={id => { setManage(id); setWithSettings(false); setTab('installed'); setQuery(id); }}
       install={(item, existing, store) => {
@@ -468,85 +567,109 @@ export function LivePluginDrafts({
         setStoreInstall({ store, item });
         setInstalling(true);
       }} /> : <>
-      <small className={styles.muted}>{ui.installed} · {drafts.length} / {MAX_PLUGINS}</small>
-      <div className={live.pluginActions}>
-        <button type="button" className={styles.primary + ' ' + live.pluginActionPrimary} disabled={busy}
-          onClick={() => open({ ...blank })}>{copy.newPlugin}</button>
-        <button type="button" className={styles.quiet + ' ' + live.outlineButton + ' ' + live.pluginActionSecondary} disabled={busy}
-          onClick={() => open(library[0])}>{copy.example}</button>
-        <button type="button" className={styles.quiet + ' ' + live.outlineButton + ' ' + live.pluginActionSecondary} disabled={busy}
-          title={copy.importPluginHint} onClick={() => fileInput.current?.click()}>{copy.importPlugin}</button>
+      <div className={live.pluginCountRow}>
+        <span className={live.pluginCount}>{ui.installed}</span>
+        <span className={live.pluginCountBadge}>{drafts.length}</span>
+      </div>
+      <div className={live.pluginToolbar}>
+        <button type="button" className={styles.primary + ' ' + live.pluginToolbarBtn} disabled={busy}
+          onClick={() => open({ ...blank })}>
+          <LiveIcon name="plus" />
+          <span>{copy.newPlugin}</span>
+        </button>
+        <button type="button" className={styles.quiet + ' ' + live.outlineButton + ' ' + live.pluginToolbarBtn} disabled={busy}
+          title={copy.importPluginHint} onClick={() => fileInput.current?.click()}>
+          <LiveIcon name="import" />
+          <span>{copy.importPlugin}</span>
+        </button>
         <input type="file" hidden accept=".js,.vacplugin" ref={fileInput} onChange={(event) => {
           const file = event.currentTarget.files?.[0];
           event.currentTarget.value = '';
           if (file) void importDraft(file);
         }} />
       </div>
-      {filtered.length === 0 ? <p className={styles.muted}>{drafts.length ? ui.empty : copy.noPlugins}</p> : <ul className={live.pluginList}>
+      {filtered.length === 0 ? <p className={live.emptyCard}>{drafts.length ? ui.empty : copy.noPlugins}</p> : <ul className={live.pluginList}>
         {filtered.map((item) => {
-          const enabled = Boolean(item.permissions) && item.enabled !== false;
+          const needsReview = !item.permissions || Boolean(item.reviewPermissions);
+          const enabled = !needsReview && item.enabled !== false;
           const status = !enabled
             ? { state: 'disabled' as const, ...(statuses[item.id]?.error ? { error: statuses[item.id]!.error } : {}) }
             : statuses[item.id];
+          const statusState = needsReview ? 'review' : (status?.state ?? 'loading');
           const schema = settingSchemas[item.id];
           const values = settingValues[item.id] ?? {};
-          return <li key={item.id}>
-            <div className={live.pluginRowHeader}>
+          return <li key={item.id} data-enabled={enabled ? 'true' : 'false'}>
+            <div className={live.pluginCardTop}>
+              <div className={live.pluginMeta}>
+                <div className={live.pluginTitleRow}>
+                  <strong>{item.name}</strong>
+                  <span className={live.pluginVersion}>v{item.version}</span>
+                </div>
+                <div className={live.pluginSubMeta}>
+                  <span className={live.pluginStatus} data-state={statusState}>
+                    {needsReview ? ui.review : status?.state === 'error'
+                      ? `${copy.pluginErrorPrefix}: ${status.error ?? ''}`
+                      : status?.state === 'disabled'
+                        ? (status.error ? `${copy.pluginDisabled}: ${status.error}` : copy.pluginDisabled)
+                        : status?.state === 'running'
+                          ? copy.pluginRunning
+                          : t.loading}
+                  </span>
+                  <code>{item.id}</code>
+                  {item.author && <small>{item.author} · API {item.apiVersion}</small>}
+                </div>
+              </div>
               <button type="button" role="switch" aria-checked={enabled} className={live.pluginSwitch}
                 aria-label={`${copy.pluginEnabled}: ${item.name}`} disabled={busy}
                 onClick={() => void toggleEnabled(item)} />
-              <div className={live.pluginMeta}>
-                <strong>{item.name} <span className={styles.muted}>v{item.version}</span></strong>
-                <code>{item.id}</code>
-                {item.author && <small>{item.author} · API {item.apiVersion}</small>}
-                <span className={live.pluginStatus} data-state={status?.state ?? 'loading'}>
-                  {!item.permissions ? ui.review : status?.state === 'error'
-                    ? `${copy.pluginErrorPrefix}: ${status.error ?? ''}`
-                    : status?.state === 'disabled'
-                      ? (status.error ? `${copy.pluginDisabled}: ${status.error}` : copy.pluginDisabled)
-                      : status?.state === 'running'
-                        ? copy.pluginRunning
-                        : t.loading}
-                </span>
-              </div>
-              <button type="button" className={styles.quiet + ' ' + live.outlineButton + ' ' + live.pluginItemButton} disabled={busy}
-                onClick={() => open({ ...item }, item)}>{copy.edit}</button>
-              <button type="button" className={action} aria-expanded={manage === item.id}
-                onClick={() => { setManage(manage === item.id ? undefined : item.id); setConfirmDeleteId(undefined); setReset(undefined); setWithSettings(false); }}>
-                {ui.more}
-              </button>
             </div>
-            {item.description && <span className={styles.muted}>
+            {item.description && <p className={live.pluginDescription}>
               {item.id === 'daily-goal' && legacyGoalDescriptions.includes(item.description)
                 ? ui['tool.daily-goal'] : item.description}
-            </span>}
-            {manage === item.id && <div className={live.pluginSettings}>
-              <strong>{ui.rights}</strong>
-              <small>{item.permissions?.map(key => ui[key]).join(' · ') || '—'}</small>
-              <div className={live.pluginActions}>
-              {confirmDeleteId === item.id
-                ? <button type="button" className={live.dangerButton + ' ' + live.pluginItemButton} disabled={busy}
-                  onClick={() => void removeDraft(item)}>{copy.confirmDelete}</button>
-                : <button type="button" className={live.dangerButton + ' ' + live.pluginItemButton} disabled={busy}
-                  onClick={() => setConfirmDeleteId(item.id)}>{t.remove}</button>}
+            </p>}
+            <div className={live.pluginCardActionsRow}>
+              <button type="button" className={styles.quiet + ' ' + live.outlineButton + ' ' + live.pluginCardBtn} disabled={busy}
+                onClick={() => open({ ...item }, item)}>{copy.edit}</button>
+              <button type="button" className={styles.quiet + ' ' + live.outlineButton + ' ' + live.pluginCardBtn} aria-expanded={manage === item.id}
+                onClick={() => { setManage(manage === item.id ? undefined : item.id); setConfirmDeleteId(undefined); setReset(undefined); setWithSettings(false); }}>
+                <span>{ui.more}</span>
+                <span className={live.disclosureChevron} aria-hidden="true"><LiveIcon name="chevronDown" /></span>
+              </button>
+            </div>
+            {manage === item.id && <div className={live.pluginManagePanel}>
+              <div className={live.pluginManageSection}>
+                <span className={live.pluginSectionLabel}>{ui.rights}</span>
+                {item.permissions?.length
+                  ? <div className={live.pluginPermList}>{item.permissions.map(key =>
+                    <span key={key} className={live.pluginPermTag}>{ui[key]}</span>)}</div>
+                  : <span className={styles.muted}>—</span>}
               </div>
-              <label className={styles.checkbox}>
-                <input type="checkbox" checked={withSettings} onChange={event => setWithSettings(event.currentTarget.checked)} />
-                {ui.withSettings}
-              </label>
-              <div className={live.pluginActions}>
-                <button type="button" className={action} disabled={busy} onClick={async () => {
-                  try {
-                    const key = PLUGIN_SETTINGS_PREFIX + item.id;
-                    downloadPlugin(item, withSettings ? (await browser.storage.local.get(key))[key] : undefined);
-                  } catch { setError('storage'); }
-                }}>{ui.export}</button>
-                {enabled && <button type="button" className={action} onClick={() => onRestart(item.id)}>{ui.restart}</button>}
-                <button type="button" className={reset === item.id ? live.dangerButton : action} disabled={busy}
+              <div className={live.pluginManageSection}>
+                <div className={live.pluginActions}>
+                  {enabled && <button type="button" className={action} onClick={() => onRestart(item.id)}>{ui.restart}</button>}
+                  <button type="button" className={action} disabled={busy} onClick={async () => {
+                    try {
+                      const key = PLUGIN_SETTINGS_PREFIX + item.id;
+                      downloadPlugin(item, withSettings ? (await browser.storage.local.get(key))[key] : undefined);
+                    } catch { setError('storage'); }
+                  }}>{ui.export}</button>
+                </div>
+                <label className={styles.checkbox}>
+                  <input type="checkbox" checked={withSettings} onChange={event => setWithSettings(event.currentTarget.checked)} />
+                  <span>{ui.withSettings}</span>
+                </label>
+              </div>
+              <div className={live.pluginDangerRow}>
+                <button type="button" className={reset === item.id ? live.dangerButton + ' ' + live.pluginItemButton : action} disabled={busy}
                   onClick={() => {
                     if (reset !== item.id) setReset(item.id);
                     else void writeDraft({ channel: PLUGIN_DRAFT_CHANNEL, type: 'reset-draft', expected: item });
                   }}>{reset === item.id ? ui.confirmReset : ui.reset}</button>
+                {confirmDeleteId === item.id
+                  ? <button type="button" className={live.dangerButton + ' ' + live.pluginItemButton} disabled={busy}
+                    onClick={() => void removeDraft(item)}>{copy.confirmDelete}</button>
+                  : <button type="button" className={live.dangerButton + ' ' + live.pluginItemButton} disabled={busy}
+                    onClick={() => setConfirmDeleteId(item.id)}>{t.remove}</button>}
               </div>
             </div>}
             {enabled && schema && schema.length > 0 && (
@@ -555,7 +678,7 @@ export function LivePluginDrafts({
                 {schema.map((field) => {
                   if (field.type === 'asset') {
                     return <ToolAsset key={field.key} id={item.id} assetKey={field.key}
-                      accept={field.accept} label={field.label} locale={locale} preview={onPreviewSound} values={values} />;
+                      accept={field.accept} label={field.label} locale={locale} values={values} />;
                   }
                   const val = values[field.key] ?? field.default;
                   if (field.type === 'toggle') {
@@ -577,6 +700,7 @@ export function LivePluginDrafts({
                   }
                   if (field.type === 'range') {
                     return <RangeSettingField key={field.key} field={field} value={Number(val)}
+                      onPreview={onPreviewSetting ? (next) => { onPreviewSetting(item.id, field.key, next); } : undefined}
                       onCommit={(next) => void onUpdateSetting?.(item.id, field.key, next)} />;
                   }
                   if (field.type === 'hotkey') {
@@ -584,21 +708,9 @@ export function LivePluginDrafts({
                       onCommit={(next) => onUpdateSetting?.(item.id, field.key, next) ?? Promise.resolve(false)} />;
                   }
                   if (field.type === 'number') {
-                    return <label key={field.key} className={styles.field}>{field.label}
-                      <input type="number" step={item.id === 'daily-goal' ? 1 : 'any'} min={field.min} max={field.max} value={Number(val)}
-                        onChange={(event) => {
-                          const raw = event.currentTarget.value.trim();
-                          if (!raw) return;
-                          const parsed = Number(raw);
-                          if (!Number.isFinite(parsed)) return;
-                          let clamped = parsed;
-                          if (field.min !== undefined) clamped = Math.max(field.min, clamped);
-                          if (field.max !== undefined) clamped = Math.min(field.max, clamped);
-                          if (item.id === 'daily-goal') clamped = Math.round(clamped);
-                          if (clamped !== parsed) event.currentTarget.value = String(clamped);
-                          void onUpdateSetting?.(item.id, field.key, clamped);
-                        }} />
-                    </label>;
+                    return <BufferedNumberSettingField key={field.key} field={field} value={Number(val)}
+                      integer={item.id === 'daily-goal'}
+                      onCommit={(next) => void onUpdateSetting?.(item.id, field.key, next)} />;
                   }
                   return <BufferedTextSettingField key={field.key} field={field} value={String(val)}
                     onCommit={(next) => void onUpdateSetting?.(item.id, field.key, next)} />;
@@ -614,8 +726,7 @@ export function LivePluginDrafts({
         : error === 'duplicate' ? ui.duplicateId
           : error === 'file' ? copy.invalidPlugin
             : error === 'conflict' ? copy.pluginDraftConflict
-              : error === 'limit' ? copy.pluginLimitReached
-                : t.storageError
+              : t.storageError
     }</p>}
   </div>;
 }

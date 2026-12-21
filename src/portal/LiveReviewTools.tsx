@@ -137,6 +137,16 @@ export function LiveReviewTools({
   const autoAppliedTaskKey = useRef<string | undefined>(undefined);
   const notifyRef = useRef(pushToast);
   notifyRef.current = pushToast;
+  const localeRef = useRef({
+    locale,
+    duplicate: storeCopy(locale).duplicate,
+    goalPlacement: goalPlacementField(locale),
+  });
+  localeRef.current = {
+    locale,
+    duplicate: storeCopy(locale).duplicate,
+    goalPlacement: goalPlacementField(locale),
+  };
   const pluginHostRef = useRef<ReturnType<typeof createPluginHost> | undefined>(undefined);
   const lastClipEmitKeyRef = useRef<string | undefined>(undefined);
   const lastVerdictKeyRef = useRef<string | undefined>(undefined);
@@ -180,13 +190,12 @@ export function LiveReviewTools({
     let active = true;
     lastClipEmitKeyRef.current = undefined;
     const host = createPluginHost({
-      locale,
+      getLocale: () => localeRef.current.locale,
       review,
       blocked: () => blockedRef.current,
       onStream: value => { if (active) setStreaming(value); },
-      silent: storeCopy(locale).silent,
-      duplicate: storeCopy(locale).duplicate,
-      goalPlacement: goalPlacementField(locale),
+      getDuplicate: () => localeRef.current.duplicate,
+      getGoalPlacement: () => localeRef.current.goalPlacement,
       getWatch: () => ({ watchSeconds: watch.current(), sessionSeconds: watchSession.activeWatchSeconds + watch.current() }),
       publish: extras => { if (pluginExtras) pluginExtras.value = extras; },
       notify: text => notifyRef.current(text),
@@ -1060,10 +1069,10 @@ export function LiveReviewTools({
             onCardAction={(id, key, input) => pluginHostRef.current?.triggerCardAction(id, key, input)}
             onCopied={(ok) => pushToast(ok ? copy.copied : copy.copyFailed)} />}
           {panel === 'plugins' && <LivePluginDrafts locale={locale}
-            onPreviewSound={(slot) => pluginHostRef.current?.previewSound(slot)}
             logs={pluginSnapshot.logs} onClearLogs={() => pluginHostRef.current?.clearLogs()}
             onRestart={id => pluginHostRef.current?.restart(id)} statuses={pluginSnapshot.statuses}
             settingSchemas={pluginSnapshot.settingSchemas} settingValues={pluginSnapshot.settingValues}
+            onPreviewSetting={(id, key, value) => pluginHostRef.current?.previewSettingValue(id, key, value) ?? false}
             onUpdateSetting={(id, key, value) => pluginHostRef.current?.updateSettingValue(id, key, value) ?? Promise.resolve(false)} />}
           {panel === 'themes' && <LiveThemeManager
             locale={locale}

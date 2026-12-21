@@ -86,10 +86,8 @@ export function pluginCopy(locale: Locale) {
     'tool.magnifier': store.magInfo,
     'tool.hold-slow-motion': store.slowInfo,
     'tool.mouse-control': store.mouseInfo,
-    'tool.sound-booster': store.boostInfo,
     'tool.custom-hotkeys': store.hotInfo,
     'tool.streamer-mode': store.streamInfo,
     'tool.custom-background': store.bgInfo,
-    'tool.sound-pack': store.soundsInfo,
   };
 }

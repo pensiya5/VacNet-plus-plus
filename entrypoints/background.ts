@@ -4,7 +4,7 @@ import { createWelcomeService } from '../src/domain/welcomeTrigger';
 import { createBackgroundRouter } from '../src/portal/backgroundRouter';
 import { readExtensionVersion } from '../src/portal/browserReview';
 import {
-  createPluginDraftWriter, createPluginStorageQueue, PLUGIN_ASSET_PREFIX, PLUGIN_DATA_PREFIX,
+  createPluginDraftWriter, createPluginStorageQueue, listStorageKeys, PLUGIN_ASSET_PREFIX, PLUGIN_DATA_PREFIX,
   PLUGIN_DRAFT_PREFIX, PLUGIN_SETTINGS_PREFIX,
 } from '../src/portal/plugins/pluginDrafts';
 import { createPluginRuntimeHandler } from '../src/portal/plugins/pluginRuntimeProtocol';
@@ -19,7 +19,7 @@ async function replaceBackedUpPlugins(
   enqueue: ReturnType<typeof createPluginStorageQueue>,
 ) {
   const local = browser.storage.local as typeof browser.storage.local & { getKeys?: () => Promise<string[]> };
-  const allKeys = typeof local.getKeys === 'function' ? await local.getKeys() : Object.keys(await local.get(null));
+  const allKeys = await listStorageKeys(local);
   const managedIds = new Set<string>();
   for (const key of allKeys) {
     if (key.startsWith(PLUGIN_DRAFT_PREFIX)) managedIds.add(key.slice(PLUGIN_DRAFT_PREFIX.length));
@@ -35,7 +35,8 @@ async function replaceBackedUpPlugins(
 
   await Promise.all([...allIds].map((id) => enqueue(id, async () => {
     const entry = plugins.find((item) => item.draft.id === id);
-    const keysToRemove = allKeys.filter((key) =>
+    const currentKeys = await listStorageKeys(local);
+    const keysToRemove = currentKeys.filter((key) =>
       key === PLUGIN_DRAFT_PREFIX + id
       || key === PLUGIN_SETTINGS_PREFIX + id
       || key === PLUGIN_DATA_PREFIX + id
@@ -45,7 +46,11 @@ async function replaceBackedUpPlugins(
     if (id === 'daily-goal' && !entry) await local.remove(GOAL_PROGRESS_KEY);
     if (entry) {
       await local.set({
-        [PLUGIN_DRAFT_PREFIX + id]: { ...entry.draft, revision: crypto.randomUUID() },
+        [PLUGIN_DRAFT_PREFIX + id]: {
+          ...entry.draft,
+          ...(entry.reviewPermissions ? { reviewPermissions: true as const } : {}),
+          revision: crypto.randomUUID(),
+        },
         ...(entry.settings ? { [PLUGIN_SETTINGS_PREFIX + id]: entry.settings } : {}),
       });
     }

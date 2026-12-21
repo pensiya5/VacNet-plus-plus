@@ -196,7 +196,29 @@ it('backs up plugins with settings and strips sensitive permissions on restore',
         source: '// code',
         enabled: false,
       },
+      reviewPermissions: true,
       settings: { threshold: 80 },
     }]);
+  }
+});
+
+it('round-trips backups containing more than 20 plugins', () => {
+  const state = defaultStorageState();
+  const plugins = Array.from({ length: 25 }, (_, index) => ({
+    draft: {
+      id: `plugin-${index}`,
+      name: `Plugin ${index}`,
+      version: '1.0.0',
+      apiVersion: 2 as const,
+      permissions: ['clip.read'] as const,
+      source: '// code',
+      enabled: true,
+    },
+  }));
+  const exported = exportStorageState(state, plugins as unknown as Parameters<typeof exportStorageState>[1]);
+  const restored = parseImport(exported);
+  expect(restored.ok).toBe(true);
+  if (restored.ok) {
+    expect(restored.value.plugins).toHaveLength(25);
   }
 });

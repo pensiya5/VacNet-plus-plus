@@ -1,7 +1,8 @@
 import { failure, success, type Result } from '../../domain/result';
 import type { StorageArea } from '../../storage/repository';
 import {
-  createPluginStorageQueue, PLUGIN_DATA_PREFIX, PLUGIN_DRAFT_PREFIX, PLUGIN_SETTINGS_PREFIX,
+  createPluginStorageQueue, isStoredPluginDraft, listStorageKeys, pluginAssetStorageKey,
+  PLUGIN_ASSET_PREFIX, PLUGIN_DATA_PREFIX, PLUGIN_DRAFT_PREFIX, PLUGIN_SETTINGS_PREFIX,
   type PluginStorageQueue,
 } from './pluginDrafts';
 import type { PluginSettingValue } from './pluginTypes';
@@ -12,11 +13,23 @@ export const MAX_PLUGIN_STORAGE_KEYS = 100;
 export const MAX_PLUGIN_SETTINGS_BYTES = 16 * 1024;
 export const MAX_FETCH_RESPONSE_BYTES = 2 * 1024 * 1024;
 export const MAX_FETCH_BODY_BYTES = 1024 * 1024;
+export const MAX_PLUGIN_ASSET_CHARS = 3_000_000;
+export const MAX_TOTAL_PLUGIN_ASSET_BYTES = Math.floor(4.5 * 1024 * 1024);
+export const ALLOWED_IMAGE_ASSET_TYPES = ['image/png', 'image/jpeg', 'image/webp'] as const;
+export const ALLOWED_AUDIO_ASSET_TYPES = ['audio/mpeg', 'audio/wav', 'audio/x-wav', 'audio/ogg'] as const;
+const ALLOWED_ASSET_TYPES: readonly string[] = [...ALLOWED_IMAGE_ASSET_TYPES, ...ALLOWED_AUDIO_ASSET_TYPES];
 
 const PLUGIN_ID_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const STORAGE_KEY_RE = /^[\w.:-]{1,80}$/;
+const ASSET_KEY_RE = /^[a-z0-9][a-z0-9._-]{0,47}$/;
 const ALLOWED_METHODS = new Set(['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'HEAD']);
 const utf8Encoder = new TextEncoder();
+
+export function isValidAssetDataUrl(value: unknown, types: readonly string[]): value is string {
+  return typeof value === 'string' && value.length < MAX_PLUGIN_ASSET_CHARS
+    && types.some(type => value.startsWith('data:' + type + ';base64,'))
+    && /^[a-zA-Z0-9+/=]+$/.test(value.slice(value.indexOf(',') + 1));
+}
 
 export type PluginRuntimeRequest =
   | { channel: typeof PLUGIN_RUNTIME_CHANNEL; type: 'plugin-storage-get'; pluginId: string }
@@ -26,6 +39,8 @@ export type PluginRuntimeRequest =
   | { channel: typeof PLUGIN_RUNTIME_CHANNEL; type: 'plugin-storage-remove'; pluginId: string; key: string }
   | { channel: typeof PLUGIN_RUNTIME_CHANNEL; type: 'plugin-settings-get'; pluginId: string }
   | { channel: typeof PLUGIN_RUNTIME_CHANNEL; type: 'plugin-settings-set'; pluginId: string; values: Record<string, PluginSettingValue> }
+  | { channel: typeof PLUGIN_RUNTIME_CHANNEL; type: 'plugin-asset-set'; pluginId: string; assetKey?: string; value: string }
+  | { channel: typeof PLUGIN_RUNTIME_CHANNEL; type: 'plugin-asset-remove'; pluginId: string; assetKey?: string; tombstone?: boolean }
   | {
     channel: typeof PLUGIN_RUNTIME_CHANNEL;
     type: 'loopback-fetch';
@@ -101,6 +116,28 @@ export function parsePluginRuntimeRequest(value: unknown): PluginRuntimeRequest 
       if (utf8Encoder.encode(JSON.stringify(sanitized)).byteLength > MAX_PLUGIN_SETTINGS_BYTES) return null;
       return { channel: PLUGIN_RUNTIME_CHANNEL, type: 'plugin-settings-set', pluginId, values: sanitized };
     }
+    case 'plugin-asset-set': {
+      if (value.assetKey !== undefined && (typeof value.assetKey !== 'string' || !ASSET_KEY_RE.test(value.assetKey))) return null;
+      if (!isValidAssetDataUrl(value.value, ALLOWED_ASSET_TYPES)) return null;
+      return {
+        channel: PLUGIN_RUNTIME_CHANNEL,
+        type: 'plugin-asset-set',
+        pluginId,
+        ...(value.assetKey !== undefined ? { assetKey: value.assetKey } : {}),
+        value: value.value,
+      };
+    }
+    case 'plugin-asset-remove': {
+      if (value.assetKey !== undefined && (typeof value.assetKey !== 'string' || !ASSET_KEY_RE.test(value.assetKey))) return null;
+      if (value.tombstone !== undefined && typeof value.tombstone !== 'boolean') return null;
+      return {
+        channel: PLUGIN_RUNTIME_CHANNEL,
+        type: 'plugin-asset-remove',
+        pluginId,
+        ...(value.assetKey !== undefined ? { assetKey: value.assetKey } : {}),
+        ...(value.tombstone ? { tombstone: true } : {}),
+      };
+    }
     case 'loopback-fetch': {
       if (typeof value.url !== 'string' || !parseLoopbackFetchUrl(value.url)) return null;
       const method = typeof value.method === 'string' ? value.method.toUpperCase() : 'GET';
@@ -131,20 +168,22 @@ export function parsePluginRuntimeRequest(value: unknown): PluginRuntimeRequest 
   }
 }
 
-async function readBoundedText(response: Response): Promise<string> {
-  if (!response.body) return (await response.text()).slice(0, MAX_FETCH_RESPONSE_BYTES);
+async function readBoundedText(response: Response): Promise<Result<string, 'response-too-large'>> {
+  if (!response.body) {
+    const text = await response.text();
+    if (utf8Encoder.encode(text).byteLength > MAX_FETCH_RESPONSE_BYTES) return failure('response-too-large');
+    return success(text);
+  }
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
   let total = 0;
   try {
-    while (total < MAX_FETCH_RESPONSE_BYTES) {
+    while (true) {
       const { value, done } = await reader.read();
       if (done || !value) break;
-      const remaining = MAX_FETCH_RESPONSE_BYTES - total;
-      const slice = value.byteLength > remaining ? value.subarray(0, remaining) : value;
-      chunks.push(slice);
-      total += slice.byteLength;
-      if (value.byteLength >= remaining) break;
+      total += value.byteLength;
+      if (total > MAX_FETCH_RESPONSE_BYTES) return failure('response-too-large');
+      chunks.push(value);
     }
   } finally {
     await reader.cancel().catch(() => {});
@@ -155,11 +194,11 @@ async function readBoundedText(response: Response): Promise<string> {
     merged.set(chunk, offset);
     offset += chunk.byteLength;
   }
-  return new TextDecoder().decode(merged);
+  return success(new TextDecoder().decode(merged));
 }
 
 export function createPluginRuntimeHandler(
-  storage: StorageArea & { remove(key: string): Promise<void> },
+  storage: StorageArea & { remove(key: string): Promise<void>; getKeys?: () => Promise<string[]> },
   fetchImpl: typeof fetch = fetch,
   options?: { enqueue?: PluginStorageQueue; verifyDraftExists?: boolean },
 ) {
@@ -168,6 +207,14 @@ export function createPluginRuntimeHandler(
 
   return async (request: PluginRuntimeRequest): Promise<Result<unknown, string>> => {
     if (request.type === 'loopback-fetch') {
+      if (verifyDraftExists) {
+        const draftKey = PLUGIN_DRAFT_PREFIX + request.pluginId;
+        const draftLoaded = await storage.get(draftKey);
+        const draft = draftLoaded[draftKey];
+        if (!isStoredPluginDraft(draft) || draft.enabled === false || !draft.permissions?.includes('net.loopback')) {
+          return failure('forbidden');
+        }
+      }
       const target = parseLoopbackFetchUrl(request.url);
       if (!target) return failure('forbidden-url');
       const controller = new AbortController();
@@ -181,13 +228,58 @@ export function createPluginRuntimeHandler(
           credentials: 'omit',
           signal: controller.signal,
         });
-        const text = await readBoundedText(response);
-        return success({ status: response.status, ok: response.ok, text });
+        const textResult = await readBoundedText(response);
+        if (!textResult.ok) return textResult;
+        return success({ status: response.status, ok: response.ok, text: textResult.value });
       } catch (error) {
         return failure(error instanceof Error ? error.message : 'fetch-failed');
       } finally {
         clearTimeout(timer);
       }
+    }
+
+    if (request.type === 'plugin-asset-set') {
+      return runExclusive('__vacnet_assets__', () => runExclusive(request.pluginId, async () => {
+        try {
+          if (verifyDraftExists) {
+            const draftKey = PLUGIN_DRAFT_PREFIX + request.pluginId;
+            const draftLoaded = await storage.get(draftKey);
+            if (!Object.hasOwn(draftLoaded, draftKey)) return failure('not-found');
+          }
+          const targetKey = pluginAssetStorageKey(request.pluginId, request.assetKey);
+          const otherKeys = (await listStorageKeys(storage)).filter(
+            (key) => key.startsWith(PLUGIN_ASSET_PREFIX) && key !== targetKey,
+          );
+          let totalBytes = utf8Encoder.encode(request.value).byteLength;
+          for (const key of otherKeys) {
+            const entry = await storage.get(key);
+            if (typeof entry[key] === 'string') totalBytes += utf8Encoder.encode(entry[key]).byteLength;
+          }
+          if (totalBytes > MAX_TOTAL_PLUGIN_ASSET_BYTES) return failure('storage-limit');
+          await storage.set({ [targetKey]: request.value });
+          return success(undefined);
+        } catch {
+          return failure('storage');
+        }
+      }));
+    }
+
+    if (request.type === 'plugin-asset-remove') {
+      return runExclusive(request.pluginId, async () => {
+        try {
+          if (verifyDraftExists) {
+            const draftKey = PLUGIN_DRAFT_PREFIX + request.pluginId;
+            const draftLoaded = await storage.get(draftKey);
+            if (!Object.hasOwn(draftLoaded, draftKey)) return failure('not-found');
+          }
+          const targetKey = pluginAssetStorageKey(request.pluginId, request.assetKey);
+          if (request.tombstone) await storage.set({ [targetKey]: '' });
+          else await storage.remove(targetKey);
+          return success(undefined);
+        } catch {
+          return failure('storage');
+        }
+      });
     }
 
     return runExclusive(request.pluginId, async () => {

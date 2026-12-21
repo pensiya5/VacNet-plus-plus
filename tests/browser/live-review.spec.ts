@@ -137,7 +137,7 @@ test('keeps appearance settings across reload and restores focus when closing pa
   }
 });
 
-test('installs eight review tools and restores playback after temporary controls', async () => {
+test('installs six review tools and restores playback after temporary controls', async () => {
   test.slow();
   const context = await openNativeContext('en-US');
   try {
@@ -148,16 +148,17 @@ test('installs eight review tools and restores playback after temporary controls
     const panel = page.locator('vacnet-live-panel');
     await footer.getByRole('button', { name: 'Plugins', exact: true }).click();
     const tools = ['magnifier', 'hold-slow-motion', 'mouse-control', 'custom-hotkeys',
-      'custom-background', 'sound-pack', 'streamer-mode', 'sound-booster'];
+      'custom-background', 'streamer-mode'];
     for (const [index, id] of tools.entries()) {
       await panel.getByRole('button', { name: 'Store', exact: true }).click();
       if (!index) {
         await page.screenshot({ path: 'artifacts/portal/store.png' });
-        await panel.getByRole('button', { name: 'Audio', exact: true }).click();
-        await expect(panel.getByRole('listitem')).toHaveCount(2);
+        await panel.getByRole('button', { name: 'Appearance', exact: true }).click();
+        await expect(panel.getByRole('listitem')).toHaveCount(3);
         await panel.getByRole('button', { name: 'All', exact: true }).click();
         if (process.env.VACNET_STORE_TEST === '1') {
           await panel.locator('summary').filter({ hasText: 'Catalog URL' }).click();
+          await panel.locator('input[type=url]').fill('http://127.0.0.1:47815/catalog.json');
           await panel.getByRole('button', { name: 'Load from link' }).click();
         }
       }
@@ -174,16 +175,6 @@ test('installs eight review tools and restores playback after temporary controls
     // Duplicate hotkey must be rejected and revert the <select> visually.
     await panel.getByLabel('Forward 5 s').selectOption('P');
     await expect(panel.getByLabel('Forward 5 s')).toHaveValue('V');
-    await panel.getByRole('searchbox').fill('sound-pack');
-    const wav = Buffer.alloc(844, 128);
-    Buffer.from('524946464403000057415645666d74201000000001000100401f0000401f0000010008006461746120030000', 'hex').copy(wav);
-    await panel.getByRole('listitem').locator('input[type=file]').first().setInputFiles({
-      name: 'short.wav', mimeType: 'audio/wav', buffer: wav,
-    });
-    await expect(panel.getByRole('button', { name: 'Remove file' })).toBeVisible();
-    await panel.getByRole('button', { name: 'Preview sound' }).first().click();
-    await panel.getByRole('button', { name: 'Remove file' }).click();
-    await expect(panel.getByRole('button', { name: 'Remove file' })).toHaveCount(0);
     await panel.getByRole('searchbox').fill('custom-background');
     await panel.getByRole('listitem').locator('input[type=file]').setInputFiles('public/icons/48.png');
     await expect(panel.getByRole('button', { name: 'Remove file' })).toBeVisible();
@@ -267,6 +258,47 @@ test('installs eight review tools and restores playback after temporary controls
   } finally { await context.close(); }
 });
 
+async function expectPluginsRunning(panel: Locator, count: number) {
+  // The host gives a new sandbox 15 seconds to start. Surface terminal errors
+  // immediately instead of waiting for a missing "Running" label.
+  const settled = panel.locator('li[data-enabled="true"] :is([data-state="running"], [data-state="error"])');
+  await expect(settled).toHaveCount(count, { timeout: 16_000 });
+  expect(await settled.allTextContents()).toEqual(Array(count).fill('Running'));
+}
+
+test('recovers three reloaded plugin sandboxes once and stops repeated navigation', async () => {
+  test.slow();
+  const context = await openNativeContext('en-US');
+  try {
+    await interceptNativeReview(context);
+    const page = context.pages()[0] ?? await context.newPage();
+    await page.goto('https://www.counter-strike.net/vacnet/clips');
+    const panel = page.locator('vacnet-live-panel');
+    await page.locator('vacnet-live-tools').getByRole('button', { name: 'Plugins', exact: true }).click();
+    const running = panel.getByText('Running', { exact: true });
+    const ids = ['session-insights', 'review-timer', 'video-filters'];
+    for (const [index, id] of ids.entries()) {
+      await panel.getByRole('button', { name: 'Store', exact: true }).click();
+      await panel.getByRole('searchbox').fill(id);
+      const install = panel.getByRole('button', { name: 'Install', exact: true });
+      await install.first().click();
+      await install.click();
+      await expectPluginsRunning(panel, index + 1);
+    }
+    const frames = () => page.frames().filter(frame => frame.url().endsWith('/plugin-sandbox.html'));
+    const original = frames();
+    expect(original).toHaveLength(3);
+    await Promise.all(original.map(frame => frame.evaluate(() => { location.reload(); })));
+    await expect.poll(() => original.every(frame => frame.isDetached())).toBe(true);
+    await expectPluginsRunning(panel, 3);
+    expect(frames()).toHaveLength(3);
+    await frames()[0]!.evaluate(() => { location.reload(); });
+    await expect(panel.getByText(/Sandbox navigated/)).toBeVisible();
+    await expect(running).toHaveCount(2);
+    expect(frames()).toHaveLength(2);
+  } finally { await context.close(); }
+});
+
 test('installs the timer and video filters and preserves the timer when resetting filters', async () => {
   test.slow();
   const context = await openNativeContext('en-US');
@@ -279,13 +311,13 @@ test('installs the timer and video filters and preserves the timer when resettin
     await footer.getByRole('button', { name: 'Plugins', exact: true }).click();
     for (let i = 0; i < 2; i++) {
       await panel.getByRole('button', { name: 'Store', exact: true }).click();
-      await expect(panel.getByRole('listitem')).toHaveCount(13);
+      await expect(panel.getByRole('listitem')).toHaveCount(11);
       await panel.getByRole('searchbox').fill(i === 0 ? 'review-timer' : 'video-filters');
       await panel.getByRole('button', { name: 'Install', exact: true }).first().click();
       await expect(panel.getByText('Submit verdicts or report clips')).toHaveCount(0);
       if (i === 1) await page.screenshot({ path: 'artifacts/portal/plugins-install.png' });
       await panel.getByRole('button', { name: 'Install', exact: true }).click();
-      await expect(panel.getByText('Running', { exact: true })).toHaveCount(i + 1);
+      await expectPluginsRunning(panel, i + 1);
     }
     const controls = page.locator('[aria-label="Playback controls"]');
     await expect(controls.getByRole('slider', { name: 'Seek' })).toBeVisible();
@@ -325,7 +357,7 @@ test('installs the timer and video filters and preserves the timer when resettin
     await footer.getByRole('button', { name: 'Statistics', exact: true }).click();
     await expect(timer.locator('dd').last()).toHaveText('1');
     await footer.getByRole('button', { name: 'Plugins', exact: true }).click();
-    await expect(panel.getByText('Running', { exact: true })).toHaveCount(2);
+    await expectPluginsRunning(panel, 2);
     await expect(panel.getByLabel('Brightness %')).toHaveValue('100');
   } finally { await context.close(); }
 });
@@ -342,7 +374,10 @@ test('preserves the newer plugin draft when another tab submits a stale edit', a
     }));
     const a = first.locator('vacnet-live-panel');
     const b = second.locator('vacnet-live-panel');
-    await a.getByRole('button', { name: 'Paste example' }).click();
+    await a.getByRole('button', { name: 'New plugin' }).click();
+    await a.getByLabel('Identifier', { exact: true }).fill('timer');
+    await a.getByLabel('Name', { exact: true }).fill('Timer');
+    await a.getByRole('textbox', { name: 'JavaScript' }).fill('// Initial');
     await a.getByRole('button', { name: 'Save and apply' }).click();
     await Promise.all([a, b].map((panel) => panel.getByRole('button', { name: 'Edit' }).click()));
 
@@ -764,8 +799,10 @@ test('enhances the native VACNet layout with shared geometry, toolbar, presets m
 
     // The timer example runs in the sandbox and appears only in Statistics.
     await footer.getByRole('button', { name: 'Plugins', exact: true }).click();
-    await right.getByRole('button', { name: 'Paste example' }).click();
-    await right.getByRole('button', { name: 'Save and apply' }).click();
+    await right.getByRole('button', { name: 'Store', exact: true }).click();
+    await right.getByRole('searchbox').fill('review-timer');
+    await right.getByRole('button', { name: 'Install', exact: true }).click();
+    await right.getByRole('button', { name: 'Install', exact: true }).click();
     await expect(right.getByText('Review timer')).toBeVisible();
     await expect(right.getByText('Running', { exact: true })).toBeVisible();
     await expect(page.locator('body')).not.toHaveAttribute('data-executed', /.+/);
@@ -1790,6 +1827,7 @@ test('supports Enter direct confirm, instantSubmit opt-in, and sandboxed review-
 });
 
 test('localizes live review interface into Spanish, German, Brazilian Portuguese, and Simplified Chinese', async () => {
+  test.slow(); // Four independent browser launches.
   const cases = [
     { locale: 'es-ES', heading: 'Tu veredicto', footerFirst: 'Métricas de desarrollador' },
     { locale: 'de-DE', heading: 'Dein Urteil', footerFirst: 'Entwicklermetriken' },

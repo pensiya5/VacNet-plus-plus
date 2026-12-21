@@ -131,6 +131,7 @@ function makeManifest(target: ReleaseTarget): Record<string, unknown> {
     browser_specific_settings: {
       gecko: {
         id: '@vacnet-rewrite.pensiya5',
+        strict_min_version: '140.0',
         data_collection_permissions: { required: ['none'] },
       },
     },
@@ -255,6 +256,11 @@ it('validates Chrome and Firefox MV3 builds and catches manifest/asset violation
       expected: /sandbox CSP/,
     },
     {
+      target: 'chrome',
+      mutate: (dir) => writeFile(path.join(dir, 'licenses', 'quickjs.txt'), 'MIT'),
+      expected: /Chrome build must exclude licenses\/quickjs\.txt/,
+    },
+    {
       target: 'firefox',
       mutate: (dir) => rm(path.join(dir, 'licenses/preact.txt')),
       expected: /preact\.txt/,
@@ -306,6 +312,17 @@ it('validates Chrome and Firefox MV3 builds and catches manifest/asset violation
       expected: /web_accessible_resources/,
     },
     {
+      target: 'chrome',
+      mutate: (dir) => writeFile(
+        path.join(dir, 'manifest.json'),
+        JSON.stringify({
+          ...makeManifest('chrome'),
+          browser_specific_settings: { gecko: { id: '@vacnet-rewrite.pensiya5' } },
+        }),
+      ),
+      expected: /browser_specific_settings/,
+    },
+    {
       target: 'firefox',
       mutate: (dir) => writeFile(
         path.join(dir, 'manifest.json'),
@@ -315,6 +332,22 @@ it('validates Chrome and Firefox MV3 builds and catches manifest/asset violation
         }),
       ),
       expected: /data_collection_permissions/,
+    },
+    {
+      target: 'firefox',
+      mutate: (dir) => writeFile(
+        path.join(dir, 'manifest.json'),
+        JSON.stringify({
+          ...makeManifest('firefox'),
+          browser_specific_settings: {
+            gecko: {
+              id: '@vacnet-rewrite.pensiya5',
+              data_collection_permissions: { required: ['none'] },
+            },
+          },
+        }),
+      ),
+      expected: /strict_min_version/,
     },
   ];
 

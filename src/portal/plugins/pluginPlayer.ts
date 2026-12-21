@@ -140,7 +140,12 @@ export function createPluginPlayer(
         || !Number.isFinite(start) || !Number.isFinite(end) || !Number.isFinite(video.duration)
         || start < 0 || end > video.duration || end - start < 0.1) return false;
       clearPendingSeek();
-      if (!command({ type: 'seek', seconds: start })) return false;
+      pendingSeek = true;
+      seekResetTimer = window.setTimeout(clearPendingSeek, 250);
+      if (!command({ type: 'seek', seconds: start })) {
+        clearPendingSeek();
+        return false;
+      }
       loop = { owner: id, start, end };
       publishExtras();
       if (!frame) tick();

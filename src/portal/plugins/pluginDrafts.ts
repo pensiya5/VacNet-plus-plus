@@ -15,7 +15,7 @@ export interface PluginDraft {
   source: string;
   enabled?: boolean;
 }
-export interface StoredPluginDraft extends PluginDraft { revision?: string; store?: string }
+export interface StoredPluginDraft extends PluginDraft { revision?: string; store?: string; reviewPermissions?: true }
 
 export const PLUGIN_DRAFT_PREFIX = 'vacnet.live.plugin-draft.';
 export const PLUGIN_ASSET_PREFIX = 'vacnet.live.plugin-asset.';
@@ -23,7 +23,6 @@ export const PLUGIN_DATA_PREFIX = 'vacnet.live.plugin-data.';
 export const PLUGIN_SETTINGS_PREFIX = 'vacnet.live.plugin-settings.';
 export const PLUGIN_DRAFT_CHANNEL = 'vacnet-live-plugin-draft';
 export const MAX_PLUGIN_DRAFT_BYTES = 256 * 1024;
-export const MAX_PLUGINS = 20;
 
 type PluginDraftCommand =
   | { type: 'reset-draft'; expected: StoredPluginDraft }
@@ -33,6 +32,18 @@ export type PluginDraftRequest = { channel: typeof PLUGIN_DRAFT_CHANNEL } & Plug
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+export function pluginAssetStorageKey(id: string, assetKey?: string) {
+  return assetKey && assetKey !== 'asset' ? PLUGIN_ASSET_PREFIX + id + '.' + assetKey : PLUGIN_ASSET_PREFIX + id;
+}
+
+export async function listStorageKeys(
+  storage: StorageArea & { getKeys?: () => Promise<string[]> },
+): Promise<string[]> {
+  if (typeof storage.getKeys === 'function') return storage.getKeys();
+  const all = await (storage.get as (keys?: string | string[] | null) => Promise<Record<string, unknown>>)(null);
+  return isObject(all) ? Object.keys(all) : [];
 }
 
 export function isPluginDraft(value: unknown): value is PluginDraft {
@@ -53,9 +64,12 @@ export function isPluginDraft(value: unknown): value is PluginDraft {
 
 export function isStoredPluginDraft(value: unknown): value is StoredPluginDraft {
   if (!isObject(value)) return false;
-  const { revision } = value;
+  const { revision, store, reviewPermissions } = value;
   return (revision === undefined || (typeof revision === 'string'
-    && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(revision))) && isPluginDraft(value);
+    && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(revision)))
+    && (store === undefined || store === 'builtin' || storeSource(store))
+    && (reviewPermissions === undefined || reviewPermissions === true)
+    && isPluginDraft(value);
 }
 
 export function parsePluginDraftRequest(value: unknown): PluginDraftCommand | null {
@@ -144,9 +158,8 @@ async function removePluginAssets(
 ) {
   const exact = PLUGIN_ASSET_PREFIX + id;
   const prefix = exact + '.';
-  const keys = typeof storage.getKeys === 'function'
-    ? (await storage.getKeys()).filter((candidate) => candidate === exact || candidate.startsWith(prefix))
-    : [exact];
+  const listed = (await listStorageKeys(storage)).filter((candidate) => candidate === exact || candidate.startsWith(prefix));
+  const keys = listed.length ? listed : [exact];
   await Promise.all(keys.map((assetKey) => storage.remove(assetKey).catch(() => {})));
 }
 
@@ -154,9 +167,9 @@ export function createPluginDraftWriter(
   storage: StorageArea & { remove(key: string): Promise<void>; getKeys?: () => Promise<string[]> },
   enqueue: PluginStorageQueue = createPluginStorageQueue(),
 ) {
-  return (command: PluginDraftCommand): Promise<Result<void, 'conflict' | 'limit' | 'storage'>> => {
+  return (command: PluginDraftCommand): Promise<Result<void, 'conflict' | 'storage'>> => {
     const id = command.type === 'save-draft' ? command.draft.id : command.expected.id;
-    return enqueue(id, async (): Promise<Result<void, 'conflict' | 'limit' | 'storage'>> => {
+    return enqueue(id, async (): Promise<Result<void, 'conflict' | 'storage'>> => {
       try {
         const { expected } = command;
         const key = PLUGIN_DRAFT_PREFIX + id;
@@ -172,9 +185,6 @@ export function createPluginDraftWriter(
           }
         } else if (Object.hasOwn(stored, key)) {
           return failure('conflict');
-        } else if (typeof storage.getKeys === 'function') {
-          const keys = (await storage.getKeys()).filter((candidate) => candidate.startsWith(PLUGIN_DRAFT_PREFIX));
-          if (keys.length >= MAX_PLUGINS) return failure('limit');
         }
 
         if (command.type === 'save-draft') {
@@ -192,7 +202,15 @@ export function createPluginDraftWriter(
           await removePluginAssets(storage, id);
           await storage.remove(PLUGIN_DATA_PREFIX + id);
           await storage.remove(PLUGIN_SETTINGS_PREFIX + id);
-          await storage.set({ [key]: { ...command.expected, revision: crypto.randomUUID() } });
+          const { revision: _revision, store: currentStore, reviewPermissions, ...base } = current as StoredPluginDraft;
+          await storage.set({
+            [key]: {
+              ...base,
+              ...(currentStore ? { store: currentStore } : {}),
+              ...(reviewPermissions ? { reviewPermissions: true as const } : {}),
+              revision: crypto.randomUUID(),
+            },
+          });
         } else {
           await Promise.all([
             storage.remove(key),

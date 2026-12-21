@@ -97,3 +97,25 @@ it('validates loop bounds, exposes getLoop and rich markers, isolates owners and
   video.dispatchEvent(new Event('pause'));
   expect(emit).toHaveBeenCalledTimes(1);
 });
+
+it('stops an unseekable loop on the first seeked event without retrying', () => {
+  const video = document.createElement('video');
+  Object.defineProperty(video, 'duration', { value: 10 });
+  Object.defineProperty(video, 'currentTime', { value: 0, writable: true });
+  const command = vi.fn(() => true);
+  const player = createPluginPlayer(
+    video,
+    command,
+    () => ({ watchSeconds: 0, sessionSeconds: 0 }),
+    vi.fn(),
+    vi.fn(),
+    vi.fn(),
+  );
+  expect(player.setLoop('a', 3, 6)).toBe(true);
+  expect(command).toHaveBeenCalledTimes(1);
+  // Clip refuses seek and resolves seeked back at 0 (outside [3, 6]).
+  video.dispatchEvent(new Event('seeked'));
+  expect(player.getLoop()).toBeNull();
+  expect(command).toHaveBeenCalledTimes(1);
+  player.destroy();
+});

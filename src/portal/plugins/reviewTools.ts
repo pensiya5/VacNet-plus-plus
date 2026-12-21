@@ -2,7 +2,6 @@ import { DEFAULT_GOAL, isGoal } from '../../domain/dailyGoal';
 import type { LiveMediaAction } from '../../player/playerState';
 import { isCurrentNativeReview, siteDialogIsOpen, type NativeReview, type PluginPlayerCommand } from '../nativeReview';
 import { shortcutTarget } from '../shortcuts';
-import { soundBooster, soundPack, type NumericSetting } from './toolAudio';
 import { backgroundStyle, watchAsset } from './toolAssets';
 import type { ToolId } from './pluginPermissions';
 import type { PluginSettingValue } from './pluginTypes';
@@ -15,7 +14,6 @@ interface ToolOptions {
   stream: (enabled: boolean) => void;
   temporarySpeed: (rate: number | null) => boolean;
   settings: () => Record<string, PluginSettingValue>;
-  silent: () => void;
 }
 
 export function startTool(id: ToolId, options: ToolOptions) {
@@ -24,14 +22,12 @@ export function startTool(id: ToolId, options: ToolOptions) {
   const controller = new AbortController();
   const { signal } = controller;
   const active = () => !options.blocked() && !siteDialogIsOpen(review) && isCurrentNativeReview(review);
-  const number: NumericSetting = (key, fallback, min, max) => {
+  const number = (key: string, fallback: number, min: number, max: number) => {
     const value = settings()[key];
     return typeof value === 'number' && Number.isFinite(value) ? Math.min(max, Math.max(min, value)) : fallback;
   };
   let update = () => {};
   let goalTarget: (() => number) | undefined;
-  let chime: (() => void) | undefined;
-  let preview: ((slot?: string) => void) | undefined;
   switch (id) {
     case 'daily-goal':
       goalTarget = () => {
@@ -208,14 +204,6 @@ export function startTool(id: ToolId, options: ToolOptions) {
       signal.addEventListener('abort', () => { stop(); layer.remove(); });
       break;
     }
-    case 'sound-pack': {
-      const pack = soundPack(number, video, signal, slot => settings()[slot + '-on'] !== false);
-      update = pack.update;
-      chime = pack.chime;
-      preview = pack.preview;
-      break;
-    }
-    case 'sound-booster': update = soundBooster(number, video, signal, options.silent); break;
   }
-  return { goalTarget, update, chime, preview, stop: () => controller.abort() };
+  return { goalTarget, update, stop: () => controller.abort() };
 }

@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import { dailyProgress, isGoal } from '../../../src/domain/dailyGoal';
 import type { HistoryRecord } from '../../../src/domain/history';
 import { exportPackage, isPluginDraft, sha256Hex } from '../../../src/portal/plugins/pluginDrafts';
-import { storePackages, verifiedCatalog, verifiedPackage } from '../../../src/portal/plugins/storePackages';
+import { parseBuiltinToolScript, storePackages, verifiedCatalog, verifiedPackage } from '../../../src/portal/plugins/storePackages';
 import { GITHUB_CATALOG, LOCAL_CATALOG, STORE_CHANNEL, storeRequest } from '../../../src/portal/plugins/storeProtocol';
 
 it('uses local calendar days, excludes reports, counts each task once and handles raising target same day', () => {
@@ -77,10 +77,10 @@ it('verifies built-in packages strictly and accepts SHA-256-checked external pur
   const catalog = (packages: unknown[]) => JSON.stringify({ version: 1, packages });
   for (const locale of ['en', 'ru', 'es', 'de', 'pt-BR', 'zh-CN'] as const) {
     const local = storePackages(locale);
-    expect(local).toHaveLength(13);
+    expect(local).toHaveLength(11);
     expect(local.every(isPluginDraft)).toBe(true);
     expect(verifiedCatalog(catalog(items), local).map(e => e.id)).toEqual(local.map(p => p.id));
-    for (const item of local.slice(0, 9)) expect(item.permissions).toEqual(['tool.' + item.id]);
+    for (const item of local.slice(0, 7)) expect(item.permissions).toEqual(['tool.' + item.id]);
   }
   for (const item of items) {
     expect(await verifiedPackage(exportPackage(item), item.id)).toMatchObject(item);
@@ -88,7 +88,7 @@ it('verifies built-in packages strictly and accepts SHA-256-checked external pur
   for (const entries of [[first, first], [{ ...first, version: '2' }], [], [{ id: 'other', version: '1.0.0' }]]) {
     expect(() => verifiedCatalog(catalog(entries), items)).toThrow();
   }
-  expect(isPluginDraft({ ...first, permissions: ['tool.sound-pack'] })).toBe(false);
+  expect(isPluginDraft({ ...first, permissions: ['tool.custom-background'] })).toBe(false);
   for (const bad of [exportPackage({ ...first, source: '// changed' }), exportPackage(first, { zoom: 2 }),
     exportPackage({ ...first, permissions: ['review.submit'] })]) {
     await expect(verifiedPackage(bad, first.id)).rejects.toThrow();
@@ -117,4 +117,13 @@ it('verifies built-in packages strictly and accepts SHA-256-checked external pur
   const spoofTool = exportPackage({ ...first, source: '// tampered' });
   const spoofSha = await sha256Hex(spoofTool);
   await expect(verifiedPackage(spoofTool, first.id, spoofSha)).rejects.toThrow();
+
+  // Host fast-path matches canonical tool.* wrappers across all locales and rejects edits:
+  for (const locale of ['en', 'ru', 'es', 'de', 'pt-BR', 'zh-CN'] as const) {
+    for (const toolPkg of storePackages(locale).slice(0, 7)) {
+      expect(parseBuiltinToolScript(toolPkg)?.id).toBe(toolPkg.id);
+      expect(parseBuiltinToolScript({ ...toolPkg, source: toolPkg.source + '\n// extra' })).toBeNull();
+      expect(parseBuiltinToolScript({ ...toolPkg, permissions: [`tool.${toolPkg.id}`, 'ui.cards'] as typeof toolPkg.permissions })).toBeNull();
+    }
+  }
 });

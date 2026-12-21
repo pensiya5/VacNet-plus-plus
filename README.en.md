@@ -54,7 +54,7 @@ VacNet++ uses the first supported language in your browser preferences. It suppo
 
 ### Plugins
 
-In Chromium or Firefox, open **Plugins → Store**. Search by name or category, review permissions and click **Install**. Choose from Magnifier, Hold Slow Motion, Auto Slow-Mo Trigger, Mouse Control, Sound Booster, Custom Hotkeys, Streamer Mode, Custom Background, Sound Pack, Daily goal, Session Insights, Review timer and Video filters.
+In Chromium or Firefox, open **Plugins → Store**. Search by name or category, review permissions and click **Install**. Choose from Magnifier, Hold Slow Motion, Auto Slow-Mo Trigger, Mouse Control, Custom Hotkeys, Streamer Mode, Custom Background, Daily goal, Session Insights, Review timer and Video filters.
 
 **Streamer Mode** replaces your nickname in the header with “Reviewer”. Clip details, counts, history and metrics stay visible on recordings. Disabling the plugin restores the previous Hide nickname preference.
 
@@ -62,7 +62,7 @@ In Chromium or Firefox, open **Plugins → Store**. Search by name or category, 
 
 **Mouse and magnifier.** Hold the right mouse button over the video and scroll to adjust magnification. You can remap the wheel, Shift + wheel and middle click in Mouse Control. While the lens is open, scrolling only changes magnification.
 
-All 13 packages work offline. To use the [private plugin repository](https://github.com/pensiya5/VacNet-plus-plus-plugins), run `node serve.mjs` in its checkout. Expand **Catalog URL** and click **Load from link** with the default `http://127.0.0.1:47815/catalog.json`. The store verifies versions, permissions and SHA-256 checksums for external pure-JS packages. No GitHub token is needed in the extension.
+All 11 packages work offline. To load from a link, expand **Catalog URL** and click **Load from link**. The default URL points to `https://raw.githubusercontent.com/pensiya5/VacNet-plus-plus-plugins/main/catalog.json` in the [public plugin repository](https://github.com/pensiya5/VacNet-plus-plus-plugins). For local development, `node serve.mjs` (`http://127.0.0.1:47815/catalog.json`) is also supported. The store verifies versions, permissions and SHA-256 checksums for external pure-JS packages. No GitHub token is needed in the extension.
 
 **Automatic plugin updates.** VacNet++ checks each plugin’s original catalog when the review page opens and every hour while it stays open. The built-in catalog ships with the extension. Linked plugins need access to the same catalog URL. Compatible updates install automatically and preserve settings. New permissions require approval. Locally edited copies stay unchanged.
 
@@ -110,7 +110,7 @@ This guide covers version **5.1.0**. If only older releases are available, [buil
 5. Open or refresh the [clip review page](https://www.counter-strike.net/vacnet/clips).
 
 <details>
-<summary><strong>Firefox · temporary installation</strong></summary>
+<summary><strong>Firefox 140+ · temporary installation</strong></summary>
 
 1. Download the file ending in `-firefox.zip` from the [latest release](https://github.com/pensiya5/VacNet-plus-plus/releases/latest) and extract it.
 2. Open `about:debugging#/runtime/this-firefox`.

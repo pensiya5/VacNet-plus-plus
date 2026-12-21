@@ -35,6 +35,7 @@ const EXPECTED_CONTENT_SCRIPTS = [
   },
 ];
 const EXPECTED_GECKO_ID = '@vacnet-rewrite.pensiya5';
+const EXPECTED_GECKO_MIN_VERSION = '140.0';
 const EXPECTED_SANDBOX_MATCHES = ['https://www.counter-strike.net/*'];
 export const EXPECTED_HOST_PERMISSIONS = ['https://replay-video.valve.net/*'];
 
@@ -323,6 +324,12 @@ function validateChromeTarget(manifest, files, fileSet, errors) {
   if (!hasValidWebAccessible) {
     errors.push('Chrome manifest.web_accessible_resources must expose plugin-sandbox.html and chunks/plugin-sandbox-*.js to https://www.counter-strike.net/*');
   }
+  if (manifest.browser_specific_settings !== undefined) {
+    errors.push('Chrome manifest must not declare browser_specific_settings');
+  }
+  if (!fileSet.has('licenses/quickjs.txt')) {
+    errors.push('Chrome build must exclude licenses/quickjs.txt');
+  }
   if (!fileSet.has('plugin-sandbox.html')) {
     errors.push('Chrome build must include plugin-sandbox.html');
   }
@@ -341,6 +348,9 @@ function validateFirefoxTarget(manifest, files, fileSet, errors) {
     : undefined;
   if (!gecko || gecko.id !== EXPECTED_GECKO_ID) {
     errors.push(`Firefox browser_specific_settings.gecko.id must be "${EXPECTED_GECKO_ID}"`);
+  }
+  if (!gecko || gecko.strict_min_version !== EXPECTED_GECKO_MIN_VERSION) {
+    errors.push(`Firefox browser_specific_settings.gecko.strict_min_version must be "${EXPECTED_GECKO_MIN_VERSION}"`);
   }
   const dataCollection = gecko && isRecord(gecko.data_collection_permissions) ? gecko.data_collection_permissions.required : undefined;
   if (!sameStringArray(dataCollection, ['none'])) {

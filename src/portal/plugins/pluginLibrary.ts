@@ -29,7 +29,9 @@ vacnet.on('verdict-submitted', async ({ clip, badClip }) => {
   const data = await vacnet.storage.get();
   const now = Date.now();
   const recent = (data.reviews ?? []).filter(([key, time]) => key !== id && time > now - hour);
-  await vacnet.storage.set('reviews', [...recent.slice(-999), [id, now]]);
+  const next = [...recent.slice(-999), [id, now]];
+  while (next.length > 1 && JSON.stringify(next).length > 64000) next.shift();
+  await vacnet.storage.set('reviews', next);
 });
 return () => clearInterval(interval);`;
 
@@ -60,8 +62,9 @@ let pending = Promise.resolve();
 
 function listen(event, action) {
   vacnet.on(event, payload => {
-    pending = pending.then(() => action(payload));
-    return pending;
+    const next = pending.then(() => action(payload));
+    pending = next.catch(() => {});
+    return next;
   });
 }
 
@@ -116,13 +119,14 @@ async function setLoop() {
 }
 
 listen('clip-loaded', async ({ clip }) => {
-  if (task !== clip.taskId || eventTime !== clip.eventTime) {
+  const nextEventTime = Number.isFinite(clip.eventTime) && clip.eventTime >= 0 ? clip.eventTime : null;
+  if (task !== clip.taskId || eventTime !== nextEventTime) {
     await release();
     if (looping) await vacnet.player.clearLoop();
     looping = overridden = false;
   }
   task = clip.taskId;
-  eventTime = Number.isFinite(clip.eventTime) && clip.eventTime >= 0 ? clip.eventTime : null;
+  eventTime = nextEventTime;
   const state = await vacnet.player.getState();
   duration = state.duration || clip.webmDuration || 0;
   await syncUi();

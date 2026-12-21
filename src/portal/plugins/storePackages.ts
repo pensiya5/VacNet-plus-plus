@@ -5,9 +5,9 @@ import { exportPackage, parsePackage, sha256Hex, type PluginDraft } from './plug
 import type { PluginSettingField } from './pluginTypes';
 import { pluginLibrary } from './pluginLibrary';
 import { previousPackages } from './previousPackages';
-import type { ToolId } from './pluginPermissions';
+import { toolIds, type ToolId } from './pluginPermissions';
 
-export type CatalogCategory = 'player' | 'audio' | 'look' | 'stats';
+export type CatalogCategory = 'player' | 'look' | 'stats';
 
 export interface CatalogEntry {
   id: string;
@@ -32,6 +32,26 @@ function tool(id: ToolId, name: string, description: string, fields: PluginSetti
     source: (fields.length ? 'await vacnet.settings.define(' + JSON.stringify(fields, null, 2) + ');\n' : '')
       + 'await vacnet.tools.activate(' + JSON.stringify(id) + ');',
   };
+}
+
+export function parseBuiltinToolScript(draft: PluginDraft): { id: ToolId; fields: PluginSettingField[] } | null {
+  if (draft.apiVersion !== 2 || draft.permissions?.length !== 1) return null;
+  const id = toolIds.find(item => item === draft.id);
+  if (!id || draft.permissions[0] !== 'tool.' + id) return null;
+  const trimmed = draft.source.replace(/\r\n/g, '\n').trim();
+  const activateStmt = 'await vacnet.tools.activate(' + JSON.stringify(id) + ');';
+  if (trimmed === activateStmt) return { id, fields: [] };
+  const prefix = 'await vacnet.settings.define(';
+  const separator = ');\n' + activateStmt;
+  if (!trimmed.startsWith(prefix) || !trimmed.endsWith(separator)) return null;
+  const jsonText = trimmed.slice(prefix.length, trimmed.length - separator.length);
+  try {
+    const parsed = JSON.parse(jsonText) as unknown;
+    if (!Array.isArray(parsed)) return null;
+    return { id, fields: parsed as PluginSettingField[] };
+  } catch {
+    return null;
+  }
 }
 
 // Exact exports of the six localized timers before installs recorded their source.
@@ -90,8 +110,6 @@ export function storePackages(locale: Locale): PluginDraft[] {
       { key: 'invert', type: 'toggle', label: ui.invert, default: false },
       range('step', ui.step, 2, 0.1, 30, 0.1, 's'),
     ]),
-    tool('sound-booster', ui.boost, ui.boostInfo, [range('gain', ui.gain, 125, 100, 250, 5, '%'),
-      range('bass', ui.bass, 0, -12, 12, 1, 'dB'), range('treble', ui.treble, 0, -12, 12, 1, 'dB')]),
     tool('custom-hotkeys', ui.hotkeys, ui.hotInfo, [hotkey('play', ui.play, 'P'), hotkey('back', ui.back, 'A'),
       hotkey('forward', ui.forward, 'D'), hotkey('event', ui.event, 'G'), hotkey('zoom', ui.zoom, 'X')]),
     tool('streamer-mode', ui.stream, ui.streamInfo),
@@ -101,22 +119,13 @@ export function storePackages(locale: Locale): PluginDraft[] {
       range('position', ui.position, 50, 0, 100, 1, '%'),
       range('dim', ui.dim, 45, 0, 95, 5, '%'),
     ]),
-    tool('sound-pack', ui.sounds, ui.soundsInfo, [
-      range('volume', ui.gain, 20, 0, 100, 5, '%'),
-      { key: 'play-on', type: 'toggle', label: ui.playSound, default: true },
-      asset('play', ui.playSound, 'audio'),
-      { key: 'pause-on', type: 'toggle', label: ui.pauseSound, default: true },
-      asset('pause', ui.pauseSound, 'audio'),
-      { key: 'submit-on', type: 'toggle', label: ui.submitSound, default: true },
-      asset('submit', ui.submitSound, 'audio'),
-    ]),
     { ...tool('daily-goal', ui.goal, ui.goalInfo, [goalTargetField(ui.clips), goalPlacementField(locale)]), version: '1.1.0' },
     ...pluginLibrary(locale),
   ];
 }
 
 const HEX64_RE = /^[a-f0-9]{64}$/;
-const VALID_CATEGORIES = new Set<CatalogCategory>(['player', 'audio', 'look', 'stats']);
+const VALID_CATEGORIES = new Set<CatalogCategory>(['player', 'look', 'stats']);
 
 export function verifiedCatalog(text: string, known: PluginDraft[]): CatalogEntry[] {
   const data = JSON.parse(text);

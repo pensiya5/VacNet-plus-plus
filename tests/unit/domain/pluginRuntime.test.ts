@@ -83,6 +83,48 @@ it('strips external imports and remote URLs from plugin CSS', () => {
   expect(sanitizePluginCss('p { background: u\\72l(/asset); }')).toBeNull();
   expect(sanitizePluginCss('/* \\72 */ p { color: red; }')).toBeNull();
   expect(sanitizePluginCss('字'.repeat(24000))).toBeNull();
+  for (const protectedCss of [
+    'vacnet-live-panel { display: none; }',
+    'vacnet-live-tools { opacity: 0; }',
+    '#submitVerdictButton { pointer-events: none; }',
+    '#submitverdictform { display: none; }',
+    '#backbutton { visibility: hidden; }',
+    'a[onclick*="ReportBadClip"] { display: none; }',
+  ]) {
+    expect(sanitizePluginCss(protectedCss)).toBeNull();
+  }
+});
+
+it('checks net.loopback grant in background and rejects oversized loopback responses', async () => {
+  const stored = new Map<string, unknown>();
+  const handler = createPluginRuntimeHandler(
+    {
+      async get(key) { return stored.has(key) ? { [key]: stored.get(key) } : {}; },
+      async set(items) { for (const [k, v] of Object.entries(items)) stored.set(k, v); },
+      async remove(key) { stored.delete(key); },
+    },
+    async () => new Response('x'.repeat(2 * 1024 * 1024 + 1), { status: 200 }),
+    { verifyDraftExists: true },
+  );
+  const req = parsePluginRuntimeRequest({
+    channel: PLUGIN_RUNTIME_CHANNEL,
+    type: 'loopback-fetch',
+    pluginId: 'ai-helper',
+    url: 'http://127.0.0.1:8770/analyze',
+  })!;
+  expect(await handler(req)).toEqual({ ok: false, error: 'forbidden' });
+  stored.set('vacnet.live.plugin-draft.ai-helper', {
+    id: 'ai-helper', name: 'AI', version: '1.0.0', apiVersion: 2, permissions: ['ui.cards'], enabled: true, source: '//',
+  });
+  expect(await handler(req)).toEqual({ ok: false, error: 'forbidden' });
+  stored.set('vacnet.live.plugin-draft.ai-helper', {
+    id: 'ai-helper', name: 'AI', version: '1.0.0', apiVersion: 2, permissions: ['net.loopback'], enabled: false, source: '//',
+  });
+  expect(await handler(req)).toEqual({ ok: false, error: 'forbidden' });
+  stored.set('vacnet.live.plugin-draft.ai-helper', {
+    id: 'ai-helper', name: 'AI', version: '1.0.0', apiVersion: 2, permissions: ['net.loopback'], enabled: true, source: '//',
+  });
+  expect(await handler(req)).toEqual({ ok: false, error: 'response-too-large' });
 });
 
 it('computes plugin deduplication, matchTimestamp, matchId, and query-stripped sourceWebmUrl', () => {

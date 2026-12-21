@@ -140,3 +140,74 @@ it('serializes draft deletion with runtime writes and cleans up multi-slot asset
   expect((await runtime(clearReq)).ok).toBe(true);
   expect(await runtime(keysReq)).toEqual({ ok: true, value: [] });
 });
+
+it('preserves stored catalog binding on reset-draft and rejects tampered store values', async () => {
+  const { stored, write } = setupDraftStorage();
+  await write({ type: 'save-draft', draft, store: 'builtin' });
+  const saved = stored.get(key) as StoredPluginDraft;
+  expect(parsePluginDraftRequest({
+    channel: PLUGIN_DRAFT_CHANNEL, type: 'reset-draft', expected: { ...saved, store: 'https://evil.invalid/catalog.json' },
+  })).toBeNull();
+  const { store: _omitted, ...withoutStore } = saved;
+  expect((await write({ type: 'reset-draft', expected: withoutStore })).ok).toBe(true);
+  expect(stored.get(key)).toMatchObject({ store: 'builtin' });
+});
+
+it('allows creating more than 20 plugins and cleans up multi-slot assets when getKeys is absent', async () => {
+  const stored = new Map<string, unknown>();
+  const storage = {
+    async get(requested: string | null) {
+      if (requested === null) return Object.fromEntries(stored);
+      return stored.has(requested) ? { [requested]: stored.get(requested) } : {};
+    },
+    async set(items: Record<string, unknown>) { for (const [id, value] of Object.entries(items)) stored.set(id, value); },
+    async remove(requested: string) { stored.delete(requested); },
+  };
+  const write = createPluginDraftWriter(storage);
+  for (let i = 0; i < 23; i++) {
+    expect((await write({ type: 'save-draft', draft: { ...draft, id: 'p-' + i } })).ok).toBe(true);
+  }
+  const [a, b] = await Promise.all([
+    write({ type: 'save-draft', draft: { ...draft, id: 'race-a' } }),
+    write({ type: 'save-draft', draft: { ...draft, id: 'race-b' } }),
+  ]);
+  expect(a.ok).toBe(true);
+  expect(b.ok).toBe(true);
+  expect([...stored.keys()].filter((k) => k.startsWith(PLUGIN_DRAFT_PREFIX))).toHaveLength(25);
+  const target = stored.get(PLUGIN_DRAFT_PREFIX + 'p-0') as StoredPluginDraft;
+  stored.set(PLUGIN_ASSET_PREFIX + 'p-0.play', 'data:audio/wav;base64,AA==');
+  stored.set(PLUGIN_ASSET_PREFIX + 'p-0.submit', 'data:audio/wav;base64,AA==');
+  expect((await write({ type: 'delete-draft', expected: target })).ok).toBe(true);
+  expect(stored.has(PLUGIN_ASSET_PREFIX + 'p-0.play')).toBe(false);
+  expect(stored.has(PLUGIN_ASSET_PREFIX + 'p-0.submit')).toBe(false);
+});
+
+it('enforces the 4.5 MiB combined asset budget and serializes asset writes with delete-draft', async () => {
+  const stored = new Map<string, unknown>();
+  const storage = {
+    async get(requested: string) { return stored.has(requested) ? { [requested]: stored.get(requested) } : {}; },
+    async set(items: Record<string, unknown>) { for (const [id, value] of Object.entries(items)) stored.set(id, value); },
+    async remove(requested: string) { stored.delete(requested); },
+    async getKeys() { return [...stored.keys()]; },
+  };
+  const queue = createPluginStorageQueue();
+  const write = createPluginDraftWriter(storage, queue);
+  const runtime = createPluginRuntimeHandler(storage, fetch, { enqueue: queue, verifyDraftExists: true });
+  expect((await write({ type: 'save-draft', draft })).ok).toBe(true);
+  const saved = stored.get(key) as StoredPluginDraft;
+  const large = 'data:audio/wav;base64,' + 'A'.repeat(2_500_000);
+  const req1 = parsePluginRuntimeRequest({
+    channel: PLUGIN_RUNTIME_CHANNEL, type: 'plugin-asset-set', pluginId: draft.id, assetKey: 'play', value: large,
+  })!;
+  const req2 = parsePluginRuntimeRequest({
+    channel: PLUGIN_RUNTIME_CHANNEL, type: 'plugin-asset-set', pluginId: draft.id, assetKey: 'pause', value: large,
+  })!;
+  expect((await runtime(req1)).ok).toBe(true);
+  expect(await runtime(req2)).toEqual({ ok: false, error: 'storage-limit' });
+  const [delRes, assetRes] = await Promise.all([
+    write({ type: 'delete-draft', expected: saved }),
+    runtime(req1),
+  ]);
+  expect(delRes.ok).toBe(true);
+  expect(assetRes).toEqual({ ok: false, error: 'not-found' });
+});

@@ -4,13 +4,14 @@ import { localDay, type HistoryRecord } from '../../domain/history';
 import { browser } from 'wxt/browser';
 import type { Locale } from '../../i18n/messages';
 import { connectFirefoxSandbox } from './firefoxSandbox';
-import { updateStorePlugins } from './pluginUpdates';
+import { isCurrentBundledCopy, updateStorePlugins } from './pluginUpdates';
 import { isPublishedMatchId, isPublishedTaskId, REVIEW_VERDICT_GROUPS, type TaskFormat } from '../../domain/task';
 import { matchesVerdictGroups, VERDICT_IDS, type VerdictAnswer, type VerdictId } from '../../domain/verdict';
 import { formatClipTimestamp, isValidClipTimestamp } from '../../domain/webmMetadata';
 import { isExtensionContextValid, listenStorageChanges, sendRuntimeMessage } from '../browserReview';
 import { displayMediaUrl, isCurrentNativeReview, MATCH_ID_LABELS, nativeVerdictFields, parsePublishedClipRange, readPublishedDetails, readScriptClipRange, resolveClipEventTime, TASK_ID_LABELS, type NativeReview, type PluginPlayerCommand } from '../nativeReview';
-import { isStoredPluginDraft, PLUGIN_DRAFT_PREFIX, PLUGIN_SETTINGS_PREFIX, type StoredPluginDraft } from './pluginDrafts';
+import { exportPackage, isStoredPluginDraft, PLUGIN_DRAFT_PREFIX, PLUGIN_SETTINGS_PREFIX, type StoredPluginDraft } from './pluginDrafts';
+import { parseBuiltinToolScript } from './storePackages';
 import { startTool } from './reviewTools';
 import { temporarySpeed } from './temporarySpeed';
 import { toolIds } from './pluginPermissions';
@@ -26,7 +27,7 @@ import {
   type PluginSettingField, type PluginSettingValue,
 } from './pluginTypes';
 
-export interface PluginLog { id: string; time: number; text: string; error: boolean }
+export interface PluginLog { seq: number; id: string; time: number; text: string; error: boolean }
 
 export interface PluginRuntimeSnapshot {
   dailyGoal?: number;
@@ -40,13 +41,12 @@ export interface PluginRuntimeSnapshot {
 }
 
 interface HostBridge {
-  locale: Locale;
+  getLocale: () => Locale;
   review: NativeReview;
   blocked: () => boolean;
   onStream: (value: boolean) => void;
-  silent: string;
-  duplicate: string;
-  goalPlacement: PluginSettingField;
+  getDuplicate: () => string;
+  getGoalPlacement: () => PluginSettingField;
   getWatch: () => { watchSeconds: number; sessionSeconds: number };
   getHistory: () => readonly HistoryRecord[];
   getPlayerUiState: () => { zoom: 1 | 2; fullscreen: boolean };
@@ -110,6 +110,9 @@ export function sanitizePluginCss(raw: unknown): string | null {
     .replace(/@import\b[^;]*(?:;|$)/gi, ' ')
     .replace(/url\s*\((?:"[^"]*"|'[^']*'|[^)])*\)/gi, 'none');
   if (/[\\\0]|@(?!media\b|supports\b|keyframes\b)|(?:url|image-set|image|src|paint|cross-fade)\s*\(/i.test(cleaned)) {
+    return null;
+  }
+  if (/\bvacnet-live-[a-z-]+\b|#submitverdict(?:form|button)\b|#backbutton\b|reportbadclip/i.test(cleaned)) {
     return null;
   }
   return cleaned.trim() ? cleaned : null;
@@ -414,10 +417,51 @@ export function buildClipEventPayload(
   };
 }
 
-// The session spans task remounts in this tab, never browser restarts.
+const STARTUP_TIMEOUT_MS = 15_000;
+const STARTUP_FETCH_TIMEOUT_MS = 310_000;
+const FAILURES_SESSION_KEY = 'vacnet.live.plugin-failures.v1';
+const AUTODISABLED_SESSION_KEY = 'vacnet.live.plugin-autodisabled.v1';
+
+function readSessionMap<T>(key: string): Map<string, T> {
+  const map = new Map<string, T>();
+  try {
+    const raw = window.sessionStorage.getItem(key);
+    if (!raw) return map;
+    const parsed = JSON.parse(raw) as unknown;
+    if (isObject(parsed)) {
+      for (const [id, entry] of Object.entries(parsed)) {
+        if (isObject(entry)) map.set(id, entry as T);
+      }
+    }
+  } catch { /* sessionStorage may be unavailable */ }
+  return map;
+}
+
+function writeSessionMap<T>(key: string, map: Map<string, T>) {
+  try {
+    if (!map.size) window.sessionStorage.removeItem(key);
+    else window.sessionStorage.setItem(key, JSON.stringify(Object.fromEntries(map)));
+  } catch { /* ignore quota or access errors */ }
+}
+
+// The session spans task remounts and reloads in this tab, never browser restarts.
 const sessionData = new Map<string, { revision?: string; value: unknown }>();
-const failures = new Map<string, { revision?: string; count: number }>();
-const autoDisabledErrors = new Map<string, { revision?: string; error: string }>();
+const failures = readSessionMap<{ revision?: string; count: number }>(FAILURES_SESSION_KEY);
+const autoDisabledErrors = readSessionMap<{ fingerprint: string; error: string }>(AUTODISABLED_SESSION_KEY);
+function setFailure(id: string, entry: { revision?: string; count: number }) {
+  failures.set(id, entry);
+  writeSessionMap(FAILURES_SESSION_KEY, failures);
+}
+function deleteFailure(id: string) {
+  if (failures.delete(id)) writeSessionMap(FAILURES_SESSION_KEY, failures);
+}
+function setAutoDisabled(id: string, entry: { fingerprint: string; error: string }) {
+  autoDisabledErrors.set(id, entry);
+  writeSessionMap(AUTODISABLED_SESSION_KEY, autoDisabledErrors);
+}
+function deleteAutoDisabled(id: string) {
+  if (autoDisabledErrors.delete(id)) writeSessionMap(AUTODISABLED_SESSION_KEY, autoDisabledErrors);
+}
 interface Instance {
   draft: StoredPluginDraft;
   legacySpeed?: number;
@@ -425,12 +469,15 @@ interface Instance {
   port?: MessagePort;
   ready: boolean;
   timeout: number;
+  inFlightFetches: number;
   tool?: ReturnType<typeof startTool>;
 }
 
 export function createPluginHost(bridge: HostBridge) {
   let disposed = false;
+  let logSeq = 0;
   const instances = new Map<string, Instance>();
+  const retiring = new Set<() => void>();
   const setTemporarySpeed = temporarySpeed(bridge.review.video);
   let generation = 0;
   let logs: PluginLog[] = [];
@@ -487,11 +534,53 @@ export function createPluginHost(bridge: HostBridge) {
 
   function log(id: string, text: string, error = false) {
     const safe = redact(text);
-    logs = [{ id, text: safe, time: Date.now(), error }, ...logs.slice(0, 99)];
+    logs = [{ seq: ++logSeq, id, text: safe, time: Date.now(), error }, ...logs.slice(0, 99)];
     emitSnapshot();
   }
 
-  function unmount(id: string) {
+  function armStartupTimeout(instance: Instance, durationMs: number) {
+    if (statuses[instance.draft.id]?.state === 'running' || instances.get(instance.draft.id) !== instance) return;
+    window.clearTimeout(instance.timeout);
+    instance.timeout = window.setTimeout(() => fail(instance, 'Startup timeout'), durationMs);
+  }
+
+  function activateTool(instance: Instance, id: typeof toolIds[number]) {
+    instance.tool = startTool(id, {
+      review: bridge.review, command: bridge.runPlayerCommand,
+      temporarySpeed: rate => setTemporarySpeed(id, rate),
+      settings: () => settingValues[id] ?? {}, blocked: bridge.blocked, stream: bridge.onStream,
+      hotkeys: map => { hotkeys = map; publish(); },
+    });
+  }
+
+  async function defineSettings(instance: Instance, rawSchema: unknown) {
+    const { id: pluginId, permissions } = instance.draft;
+    const parsed = sanitizeSettingSchema(rawSchema);
+    if (!parsed) throw new Error('Invalid settings schema');
+    const goalPlacement = bridge.getGoalPlacement();
+    // Saved copies may omit placement or define the old default. Stored choices win on merge.
+    if (pluginId === 'daily-goal' && permissions?.includes('tool.daily-goal')) {
+      const [target, placement] = parsed;
+      if (parsed.length <= 2 && target?.key === 'target' && target.type === 'number'
+        && (!placement || (placement.key === goalPlacement.key && placement.type === 'toggle'))) {
+        parsed[1] = goalPlacement;
+      }
+    }
+    settingSchemas[pluginId] = parsed;
+    const seq = settingWriteSeq[pluginId] ?? 0;
+    const res = await browser.runtime.sendMessage({ channel: PLUGIN_RUNTIME_CHANNEL, type: 'plugin-settings-get', pluginId });
+    if (instances.get(pluginId) !== instance) return;
+    if ((settingWriteSeq[pluginId] ?? 0) !== seq) {
+      settingValues[pluginId] = mergeSettingValues(parsed, settingValues[pluginId] ?? {});
+    } else {
+      const stored = res?.ok && isObject(res.value) ? res.value : {};
+      settingValues[pluginId] = mergeSettingValues(parsed, stored);
+    }
+    emitSnapshot();
+    return undefined;
+  }
+
+  function unmount(id: string, { graceful = false } = {}) {
     const instance = instances.get(id);
     if (!instance) return;
     instances.delete(id);
@@ -499,11 +588,69 @@ export function createPluginHost(bridge: HostBridge) {
     setTemporarySpeed(id, null);
     instance.tool?.stop();
     instance.tool = undefined;
-    instance.port?.close();
-    instance.dispose?.();
-    instance.dispose = undefined;
     clearPluginArtifacts(id);
     player.remove(id);
+    const port = instance.port;
+    const disposeSandbox = instance.dispose;
+    instance.port = undefined;
+    instance.dispose = undefined;
+    if (graceful && port && disposeSandbox && instance.ready) {
+      let finalized = false;
+      let timer = 0;
+      const finalize = () => {
+        if (finalized) return;
+        finalized = true;
+        window.clearTimeout(timer);
+        retiring.delete(finalize);
+        port.onmessage = null;
+        port.close();
+        disposeSandbox();
+      };
+      retiring.add(finalize);
+      timer = window.setTimeout(finalize, 500);
+      const pluginId = instance.draft.id;
+      port.onmessage = (event) => {
+        const data = event.data as unknown;
+        if (!isObject(data) || data.pluginId !== pluginId) return;
+        if (data.type === 'plugin-stopped') {
+          finalize();
+          return;
+        }
+        if (data.type === 'log' && Array.isArray(data.args)) {
+          log(pluginId, data.args.slice(0, 12).map(value => {
+            try { return typeof value === 'string' ? value : JSON.stringify(value); } catch { return '[…]'; }
+          }).join(' '));
+          return;
+        }
+        if (data.type === 'rpc' && typeof data.requestId === 'number' && typeof data.action === 'string') {
+          const { requestId, action } = data;
+          if (action === 'clear-loop' || action === 'buttons' || action === 'clear-card') {
+            port.postMessage({ type: 'rpc-result', requestId, ok: true, value: undefined });
+            return;
+          }
+          if (action === 'storage-get' || action === 'storage-keys' || action === 'storage-clear'
+            || action === 'storage-set' || action === 'storage-remove'
+            || action === 'session-get' || action === 'session-set' || action === 'session-clear') {
+            void handleRpc(instance, action, data).then(
+              value => { if (!finalized) port.postMessage({ type: 'rpc-result', requestId, ok: true, value }); },
+              error => {
+                if (!finalized) port.postMessage({ type: 'rpc-result', requestId, ok: false, error: error instanceof Error ? error.message : String(error) });
+              },
+            );
+            return;
+          }
+          port.postMessage({ type: 'rpc-result', requestId, ok: false, error: 'Plugin stopping' });
+        }
+      };
+      try {
+        port.postMessage({ type: 'stop-plugin', pluginId });
+      } catch {
+        finalize();
+      }
+      return;
+    }
+    port?.close();
+    disposeSandbox?.();
   }
 
   function fail(instance: Instance, error: string) {
@@ -517,10 +664,10 @@ export function createPluginHost(bridge: HostBridge) {
     log(id, error, true);
     const previous = failures.get(id);
     const count = previous && previous.revision === draft.revision ? previous.count + 1 : 1;
-    failures.set(id, { revision: draft.revision, count });
+    setFailure(id, { revision: draft.revision, count });
     if (count >= 3) {
-      failures.delete(id);
-      autoDisabledErrors.set(id, { error: redact(error).slice(0, 300) });
+      deleteFailure(id);
+      setAutoDisabled(id, { fingerprint: exportPackage(draft), error: redact(error).slice(0, 300) });
       void sendRuntimeMessage({ channel: PLUGIN_DRAFT_CHANNEL, type: 'save-draft',
         expected: draft, draft: { ...draft, enabled: false } });
     }
@@ -617,13 +764,7 @@ export function createPluginHost(bridge: HostBridge) {
         const id = toolIds.find(key => key === message.id && key === pluginId);
         if (!id || instance.tool) throw new Error('Invalid tool');
         requireGrant(`tool.${id}`);
-        instance.tool = startTool(id, {
-          review: bridge.review, command: bridge.runPlayerCommand,
-          temporarySpeed: rate => setTemporarySpeed(id, rate),
-          settings: () => settingValues[id] ?? {}, blocked: bridge.blocked, stream: bridge.onStream,
-          hotkeys: map => { hotkeys = map; publish(); },
-          silent: () => { log(id, bridge.silent, true); bridge.notify(bridge.silent); },
-        });
+        activateTool(instance, id);
         emitSnapshot();
         return;
       }
@@ -636,13 +777,18 @@ export function createPluginHost(bridge: HostBridge) {
         requireApi2();
         const json = JSON.stringify(message.value);
         if (!json || new TextEncoder().encode(json).length > 65536) throw new Error('Invalid session data');
+        const current = instances.get(pluginId);
+        if (current && current !== instance && current.draft.revision !== instance.draft.revision) return;
         sessionData.set(pluginId, { revision: instance.draft.revision, value: JSON.parse(json) });
         return;
       }
-      case 'session-clear':
+      case 'session-clear': {
         requireApi2();
+        const current = instances.get(pluginId);
+        if (current && current !== instance && current.draft.revision !== instance.draft.revision) return;
         sessionData.delete(pluginId);
         return;
+      }
       case 'player-state':
         requireApi2();
         requireGrant('player.read');
@@ -699,7 +845,7 @@ export function createPluginHost(bridge: HostBridge) {
       case 'copy': {
         requireApi2();
         requireGrant('ui.cards');
-        if (typeof message.text !== 'string') return false;
+        if (typeof message.text !== 'string' || !bridge.review.layout.ownerDocument.hasFocus()) return false;
         try {
           await navigator.clipboard.writeText(message.text.slice(0, 16_384));
           return true;
@@ -738,25 +884,8 @@ export function createPluginHost(bridge: HostBridge) {
         if (!res?.ok) throw new Error('Storage remove failed');
         return undefined;
       }
-      case 'settings-define': {
-        const parsed = sanitizeSettingSchema(message.schema);
-        if (!parsed) throw new Error('Invalid settings schema');
-        // Saved copies may omit placement or define the old default. Stored choices win on merge.
-        if (pluginId === 'daily-goal' && permissions?.includes('tool.daily-goal')) {
-          const [target, placement] = parsed;
-          if (parsed.length <= 2 && target?.key === 'target' && target.type === 'number'
-            && (!placement || (placement.key === bridge.goalPlacement.key && placement.type === 'toggle'))) {
-            parsed[1] = bridge.goalPlacement;
-          }
-        }
-        settingSchemas[pluginId] = parsed;
-        const res = await browser.runtime.sendMessage({ channel: PLUGIN_RUNTIME_CHANNEL, type: 'plugin-settings-get', pluginId });
-        if (instances.get(pluginId) !== instance) return;
-        const stored = res?.ok && isObject(res.value) ? res.value : {};
-        settingValues[pluginId] = mergeSettingValues(parsed, stored);
-        emitSnapshot();
-        return undefined;
-      }
+      case 'settings-define':
+        return defineSettings(instance, message.schema);
       case 'settings-get': {
         const schema = settingSchemas[pluginId];
         if (schema && settingValues[pluginId]) return { ...settingValues[pluginId] };
@@ -771,18 +900,30 @@ export function createPluginHost(bridge: HostBridge) {
       case 'net-fetch': {
         requireGrant('net.loopback');
         const options = isObject(message.options) ? message.options : {};
-        const res = await browser.runtime.sendMessage({
-          channel: PLUGIN_RUNTIME_CHANNEL,
-          type: 'loopback-fetch',
-          pluginId,
-          url: message.url,
-          method: typeof options.method === 'string' ? options.method : 'GET',
-          headers: options.headers,
-          body: options.body,
-          timeoutMs: options.timeoutMs,
-        });
-        if (!res?.ok) throw new Error(res?.error || 'Loopback fetch rejected');
-        return res.value;
+        const starting = statuses[pluginId]?.state !== 'running';
+        if (starting) {
+          instance.inFlightFetches++;
+          armStartupTimeout(instance, STARTUP_FETCH_TIMEOUT_MS);
+        }
+        try {
+          const res = await browser.runtime.sendMessage({
+            channel: PLUGIN_RUNTIME_CHANNEL,
+            type: 'loopback-fetch',
+            pluginId,
+            url: message.url,
+            method: typeof options.method === 'string' ? options.method : 'GET',
+            headers: options.headers,
+            body: options.body,
+            timeoutMs: options.timeoutMs,
+          });
+          if (!res?.ok) throw new Error(res?.error || 'Loopback fetch rejected');
+          return res.value;
+        } finally {
+          if (starting) {
+            instance.inFlightFetches = Math.max(0, instance.inFlightFetches - 1);
+            if (instance.inFlightFetches === 0) armStartupTimeout(instance, STARTUP_TIMEOUT_MS);
+          }
+        }
       }
       case 'player-command': {
         requireGrant('player.control');
@@ -856,12 +997,13 @@ export function createPluginHost(bridge: HostBridge) {
       }
       case 'plugin-status': {
         window.clearTimeout(instance.timeout);
+        instance.timeout = 0;
         if (data.state === 'error') {
           fail(instance, typeof data.error === 'string' ? data.error : 'Plugin error');
           return;
         }
-        failures.delete(pluginId);
-        autoDisabledErrors.delete(pluginId);
+        deleteFailure(pluginId);
+        deleteAutoDisabled(pluginId);
         statuses[pluginId] = { state: 'running' };
         emitSnapshot();
         break;
@@ -909,11 +1051,33 @@ export function createPluginHost(bridge: HostBridge) {
     }
   }
 
-  function mount(draft: StoredPluginDraft) {
+  function mount(draft: StoredPluginDraft, allowRecovery = true) {
     if (disposed || !isExtensionContextValid()) return;
-    const instance: Instance = { draft, ready: false, timeout: 0 };
+    const instance: Instance = { draft, ready: false, timeout: 0, inFlightFetches: 0 };
     instances.set(draft.id, instance);
-    instance.timeout = window.setTimeout(() => fail(instance, 'Startup timeout'), 310000);
+    armStartupTimeout(instance, STARTUP_TIMEOUT_MS);
+    const builtinTool = parseBuiltinToolScript(draft);
+    if (builtinTool) {
+      void (async () => {
+        try {
+          if (builtinTool.fields.length) {
+            await defineSettings(instance, builtinTool.fields);
+            if (instances.get(draft.id) !== instance) return;
+          }
+          activateTool(instance, builtinTool.id);
+          window.clearTimeout(instance.timeout);
+          instance.timeout = 0;
+          instance.ready = true;
+          deleteFailure(draft.id);
+          deleteAutoDisabled(draft.id);
+          statuses[draft.id] = { state: 'running' };
+          emitSnapshot();
+        } catch (error) {
+          fail(instance, error instanceof Error ? error.message : String(error));
+        }
+      })();
+      return;
+    }
     if (import.meta.env.FIREFOX) {
       const channel = new MessageChannel();
       instance.port = channel.port1;
@@ -931,7 +1095,18 @@ export function createPluginHost(bridge: HostBridge) {
     instance.dispose = () => host.remove();
     iframe.addEventListener('load', () => {
       if (instances.get(draft.id) !== instance) return;
-      if (instance.port) return fail(instance, 'Sandbox navigated');
+      if (instance.port) {
+        // Never send a new port to a navigated document. Only replay known
+        // bundled code, once, in a fresh frame with a fresh startup timeout.
+        if (!allowRecovery || !isCurrentBundledCopy(draft) || !isExtensionContextValid()) {
+          return fail(instance, 'Sandbox navigated');
+        }
+        unmount(draft.id);
+        delete statuses[draft.id];
+        mount(draft, false);
+        emitSnapshot();
+        return;
+      }
       const channel = new MessageChannel();
       instance.port = channel.port1;
       channel.port1.onmessage = event => handleSandboxMessage(instance, event.data);
@@ -949,7 +1124,6 @@ export function createPluginHost(bridge: HostBridge) {
   }
 
   function emitEvent(event: PluginEventName, payload: unknown) {
-    if (event === 'verdict-submitted') instances.get('sound-pack')?.tool?.chime?.();
     if (PLUGIN_STATE_EVENTS.has(event)) lastEvents.set(event, payload);
     for (const id of instances.keys()) deliver(id, event, payload);
   }
@@ -957,32 +1131,45 @@ export function createPluginHost(bridge: HostBridge) {
   async function reload(checkUpdates = false) {
     const seq = ++generation;
     try {
-      const drafts = await readPluginDrafts();
+      let drafts = await readPluginDrafts();
       if (disposed || seq !== generation) return;
-      if (checkUpdates) void updateStorePlugins(drafts, bridge.locale);
+      if (checkUpdates) {
+        const changed = await updateStorePlugins(drafts, bridge.getLocale(), undefined, undefined, { mode: 'builtin' });
+        if (disposed || seq !== generation) return;
+        if (changed) {
+          drafts = await readPluginDrafts();
+          if (disposed || seq !== generation) return;
+        }
+        void updateStorePlugins(drafts, bridge.getLocale(), undefined, undefined, { mode: 'remote' });
+      }
       for (const [id, instance] of instances) {
         const next = drafts.find(item => item.id === id);
-        if (!next?.permissions || next.enabled === false || next.revision !== instance.draft.revision) {
-          unmount(id);
+        if (!next?.permissions || next.reviewPermissions || next.enabled === false || next.revision !== instance.draft.revision) {
+          unmount(id, { graceful: Boolean(next) });
           delete statuses[id];
-          failures.delete(id);
+          deleteFailure(id);
           sessionData.delete(id);
         }
       }
       for (const id of Object.keys(statuses)) {
         if (!drafts.some(item => item.id === id)) {
           delete statuses[id];
-          failures.delete(id);
-          autoDisabledErrors.delete(id);
+          deleteFailure(id);
+          deleteAutoDisabled(id);
           sessionData.delete(id);
         }
       }
       for (const draft of drafts) {
-        if (draft.enabled === false || !draft.permissions) {
+        if (draft.enabled === false || !draft.permissions || draft.reviewPermissions) {
           const autoError = autoDisabledErrors.get(draft.id);
-          statuses[draft.id] = autoError ? { state: 'disabled', error: autoError.error } : { state: 'disabled' };
+          if (autoError && autoError.fingerprint === exportPackage(draft)) {
+            statuses[draft.id] = { state: 'disabled', error: autoError.error };
+          } else {
+            if (autoError) deleteAutoDisabled(draft.id);
+            statuses[draft.id] = { state: 'disabled' };
+          }
         } else {
-          autoDisabledErrors.delete(draft.id);
+          deleteAutoDisabled(draft.id);
           if (!instances.has(draft.id)) {
             delete statuses[draft.id];
             mount(draft);
@@ -998,23 +1185,28 @@ export function createPluginHost(bridge: HostBridge) {
   const stopListening = listenStorageChanges((changes, area) => {
     if (area !== 'local') return;
     const keys = Object.keys(changes);
-    if (keys.some((key) => key.startsWith(PLUGIN_DRAFT_PREFIX))) {
+    const changedDraftIds = new Set(
+      keys.filter((key) => key.startsWith(PLUGIN_DRAFT_PREFIX)).map((key) => key.slice(PLUGIN_DRAFT_PREFIX.length)),
+    );
+    if (changedDraftIds.size > 0) {
       void reload();
-      return;
     }
     for (const key of keys) {
       if (!key.startsWith(PLUGIN_SETTINGS_PREFIX)) continue;
       const pluginId = key.slice(PLUGIN_SETTINGS_PREFIX.length);
+      if (changedDraftIds.has(pluginId)) continue;
       const nextRaw = changes[key]?.newValue;
       if (!isObject(nextRaw)) {
         const schema = settingSchemas[pluginId];
         if (schema) {
+          settingWriteSeq[pluginId] = (settingWriteSeq[pluginId] ?? 0) + 1;
           const defaults = mergeSettingValues(schema, {});
           settingValues[pluginId] = defaults;
           instances.get(pluginId)?.tool?.update();
           emitSnapshot();
           deliver(pluginId, 'settings-changed', { pluginId, values: { ...defaults } });
         } else if (settingValues[pluginId]) {
+          settingWriteSeq[pluginId] = (settingWriteSeq[pluginId] ?? 0) + 1;
           delete settingValues[pluginId];
           emitSnapshot();
         }
@@ -1025,6 +1217,7 @@ export function createPluginHost(bridge: HostBridge) {
       const merged = mergeSettingValues(schema, nextRaw);
       const prev = settingValues[pluginId];
       if (!prev || JSON.stringify(prev) !== JSON.stringify(merged)) {
+        settingWriteSeq[pluginId] = (settingWriteSeq[pluginId] ?? 0) + 1;
         settingValues[pluginId] = merged;
         instances.get(pluginId)?.tool?.update();
         emitSnapshot();
@@ -1037,15 +1230,26 @@ export function createPluginHost(bridge: HostBridge) {
 
   return {
     emitEvent,
-    previewSound(slot?: string) { instances.get('sound-pack')?.tool?.preview?.(slot); },
     clearLogs() { logs = []; emitSnapshot(); },
     restart(id: string) {
       const instance = instances.get(id);
       if (!instance) return;
-      unmount(id);
+      unmount(id, { graceful: true });
       delete statuses[id];
       mount(instance.draft);
       emitSnapshot();
+    },
+    previewSettingValue(pluginId: string, key: string, value: PluginSettingValue): boolean {
+      const schema = settingSchemas[pluginId];
+      const field = schema?.find((entry) => entry.key === key);
+      if (!schema || !field || field.type === 'hotkey') return false;
+      const current = settingValues[pluginId] ?? {};
+      const next = mergeSettingValues(schema, { ...current, [key]: value });
+      settingValues[pluginId] = next;
+      instances.get(pluginId)?.tool?.update();
+      deliver(pluginId, 'settings-changed', { pluginId, values: { ...next } });
+      emitSnapshot();
+      return true;
     },
     async updateSettingValue(pluginId: string, key: string, value: PluginSettingValue): Promise<boolean> {
       const schema = settingSchemas[pluginId];
@@ -1061,7 +1265,7 @@ export function createPluginHost(bridge: HostBridge) {
       if (hotkeyKeys.length > 1) {
         const assigned = hotkeyKeys.map((hotkeyKey) => next[hotkeyKey]);
         if (new Set(assigned).size < assigned.length) {
-          bridge.notify(bridge.duplicate);
+          bridge.notify(bridge.getDuplicate());
           emitSnapshot();
           return false;
         }
@@ -1094,6 +1298,7 @@ export function createPluginHost(bridge: HostBridge) {
       window.clearInterval(updateTimer);
       stopListening();
       for (const id of instances.keys()) unmount(id);
+      for (const finalize of [...retiring]) finalize();
       player.destroy();
     },
   };

@@ -1,6 +1,6 @@
 import { failure, success, type Result } from '../domain/result';
 import { DEFAULT_PLAYER_PREFERENCES } from '../player/playerState';
-import { isPluginDraft, MAX_PLUGINS, validSettings, type PluginDraft } from '../portal/plugins/pluginDrafts';
+import { isPluginDraft, validSettings, type PluginDraft } from '../portal/plugins/pluginDrafts';
 import { SENSITIVE_PERMISSIONS } from '../portal/plugins/pluginPermissions';
 import type { PluginSettingValue } from '../portal/plugins/pluginTypes';
 import { migrateState } from './migrations';
@@ -16,6 +16,7 @@ const encoder = new TextEncoder();
 export interface BackupPluginEntry {
   draft: PluginDraft;
   settings?: Record<string, PluginSettingValue>;
+  reviewPermissions?: true;
 }
 
 type ImportError =
@@ -25,7 +26,7 @@ type ImportError =
 
 function parseBackupPlugins(raw: unknown): Result<BackupPluginEntry[] | undefined, ImportError> {
   if (raw === undefined) return success(undefined);
-  if (!Array.isArray(raw) || raw.length > MAX_PLUGINS) {
+  if (!Array.isArray(raw)) {
     return failure({ code: 'invalid-data', message: 'Invalid plugins list in backup.' });
   }
   const seen = new Set<string>();
@@ -55,6 +56,7 @@ function parseBackupPlugins(raw: unknown): Result<BackupPluginEntry[] | undefine
     };
     plugins.push({
       draft: sanitizedDraft,
+      ...(hadSensitive ? { reviewPermissions: true as const } : {}),
       ...(candidate.settings !== undefined ? { settings: { ...candidate.settings } } : {}),
     });
   }

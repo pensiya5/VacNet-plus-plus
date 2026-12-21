@@ -2,7 +2,9 @@ import type { PluginEventName } from './pluginTypes';
 
 interface RunningPlugin {
   id: string;
+  stopping: boolean;
   stopped: boolean;
+  stopPromise?: Promise<void>;
   handlers: Map<PluginEventName, Set<(payload: unknown) => void>>;
   ready: boolean;
   cleanup?: () => unknown;
@@ -44,29 +46,43 @@ export function connectSandbox(port: MessagePort, PLUGIN_STATE_EVENTS: ReadonlyS
     post({ type: 'plugin-status', pluginId, state: 'error', error: text || 'Plugin error' });
   }
 
-  async function stopPlugin(running: RunningPlugin) {
-    running.stopped = true;
+  function writeLog(pluginId: string, args: unknown[]) {
+    const safe = args.map((item) => {
+      if (typeof item === 'string' || typeof item === 'number' || typeof item === 'boolean' || item == null) return item;
+      try { return JSON.parse(JSON.stringify(item)) as unknown; } catch { return String(item); }
+    });
+    post({ type: 'log', pluginId, args: safe });
+  }
+
+  function stopPlugin(running: RunningPlugin): Promise<void> {
+    if (running.stopPromise) return running.stopPromise;
+    running.stopping = true;
     running.handlers.clear();
     const cleanup = running.cleanup;
     running.cleanup = undefined;
-    if (typeof cleanup === 'function') {
-      try {
-        await cleanup();
-      } catch {
-        // Ignore cleanup errors on shutdown or replacement.
+    running.stopPromise = (async () => {
+      if (typeof cleanup === 'function') {
+        try {
+          await cleanup();
+        } catch {
+          // Ignore cleanup errors on shutdown or replacement.
+        }
       }
-    }
+    })().finally(() => {
+      running.stopped = true;
+    });
+    return running.stopPromise;
   }
 
   function failPlugin(instance: RunningPlugin, error: unknown) {
-    if (instance.stopped || current !== instance) return;
+    if (instance.stopping || instance.stopped || current !== instance) return;
     void stopPlugin(instance);
     reportError(instance.id, error);
   }
 
   async function startPlugin(plugin: PluginSource) {
     const handlers = new Map<PluginEventName, Set<(payload: unknown) => void>>();
-    const record: RunningPlugin = { id: plugin.id, stopped: false, handlers, ready: false };
+    const record: RunningPlugin = { id: plugin.id, stopping: false, stopped: false, handlers, ready: false };
     current = record;
     const isActive = () => !record.stopped && current === record;
     const callActiveHost = (action: string, payload: Record<string, unknown>) =>
@@ -97,7 +113,7 @@ export function connectSandbox(port: MessagePort, PLUGIN_STATE_EVENTS: ReadonlyS
         clear: () => callActiveHost('session-clear', { pluginId: plugin.id }),
       }),
       on(event: PluginEventName, handler: (payload: unknown) => void) {
-        if (typeof handler !== 'function' || !isActive()) return () => {};
+        if (typeof handler !== 'function' || record.stopping || record.stopped || current !== record) return () => {};
         const bucket = handlers.get(event) ?? new Set<(payload: unknown) => void>();
         bucket.add(handler);
         handlers.set(event, bucket);
@@ -138,12 +154,7 @@ export function connectSandbox(port: MessagePort, PLUGIN_STATE_EVENTS: ReadonlyS
       emitReviewCommand: (command: unknown) => callActiveHost('review-command', { pluginId: plugin.id, command }),
       emitPlayerCommand: (command: unknown) => callActiveHost('player-command', { pluginId: plugin.id, command }),
       log: (...args: unknown[]) => {
-        if (!isActive()) return;
-        const safe = args.map((item) => {
-          if (typeof item === 'string' || typeof item === 'number' || typeof item === 'boolean' || item == null) return item;
-          try { return JSON.parse(JSON.stringify(item)) as unknown; } catch { return String(item); }
-        });
-        post({ type: 'log', pluginId: plugin.id, args: safe });
+        if (isActive()) writeLog(plugin.id, args);
       },
     });
 
@@ -152,7 +163,7 @@ export function connectSandbox(port: MessagePort, PLUGIN_STATE_EVENTS: ReadonlyS
         'vacnet', `'use strict';\nreturn (async () => {\n${plugin.source}\n})();`,
       ) as (api: typeof vacnet) => Promise<unknown>;
       const maybeCleanup = await factory(vacnet);
-      if (!isActive()) {
+      if (record.stopping || !isActive()) {
         if (typeof maybeCleanup === 'function') await Promise.resolve((maybeCleanup as () => unknown)()).catch(() => {});
         return;
       }
@@ -166,7 +177,7 @@ export function connectSandbox(port: MessagePort, PLUGIN_STATE_EVENTS: ReadonlyS
   }
 
   function deliverEvent(instance: RunningPlugin, event: PluginEventName, payload: unknown) {
-    if (instance.stopped || current !== instance) return;
+    if (instance.stopping || instance.stopped || current !== instance) return;
     const bucket = instance.handlers.get(event);
     if (!bucket?.size) return;
     for (const handler of [...bucket]) {
@@ -199,6 +210,16 @@ export function connectSandbox(port: MessagePort, PLUGIN_STATE_EVENTS: ReadonlyS
       void startPlugin(data.plugin as PluginSource);
       return;
     }
+    if (data.type === 'stop-plugin' && current) {
+      const target = current;
+      if (typeof data.pluginId === 'string' && data.pluginId !== target.id) return;
+      void stopPlugin(target).finally(() => {
+        post({ type: 'plugin-stopped', pluginId: target.id });
+        port.close();
+        pendingRpc.clear();
+      });
+      return;
+    }
     if (data.type === 'emit-event' && typeof data.event === 'string') {
       const event = data.event as PluginEventName;
       const stateEvent = PLUGIN_STATE_EVENTS.has(event);
@@ -209,6 +230,7 @@ export function connectSandbox(port: MessagePort, PLUGIN_STATE_EVENTS: ReadonlyS
   port.start();
   post({ type: 'sandbox-ready' });
   return {
+    log(...args: unknown[]) { if (current && !current.stopped) writeLog(current.id, args); },
     fail(error: unknown) { if (current) failPlugin(current, error); },
     close() {
       if (current) void stopPlugin(current);

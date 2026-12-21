@@ -52,3 +52,39 @@ it('shares a catalog check and isolates missing, incompatible and corrupt packag
     version: '2.0.0', source: '// updated', enabled: false,
   }), LOCAL_CATALOG);
 });
+
+it('supports builtin/remote modes and falls back offline for unmodified bundled plugins', async () => {
+  const timer = storePackages('en').find(p => p.id === 'review-timer')!;
+  const old = { ...timer, version: '2.1.0', source: '// older', enabled: true };
+  const read = vi.fn(async () => null as unknown as string);
+  const write = vi.fn(async () => ({ ok: true }));
+  // mode: 'builtin' skips remote lookups entirely.
+  const builtinChanged = await updateStorePlugins([{ ...old, store: LOCAL_CATALOG }], 'en', read, write, { mode: 'builtin' });
+  expect(builtinChanged).toBe(false);
+  expect(read).not.toHaveBeenCalled();
+
+  // Remote mode falls back to bundled release when catalog is unreachable and copy is unmodified.
+  const fallbackChanged = await updateStorePlugins(
+    [{ ...old, version: '2.2.0', source: timer.source, store: LOCAL_CATALOG }],
+    'en',
+    read,
+    write,
+    { mode: 'remote' },
+  );
+  expect(fallbackChanged).toBe(false);
+
+  const realOldTimer = storePackages('en').find(p => p.id === 'auto-slow-mo')!;
+  // Use a real older recognized copy: daily-goal 1.0.0 is recognized by isOriginalGoal().
+  const goal = storePackages('en').find(p => p.id === 'daily-goal')!;
+  const oldGoal: StoredPluginDraft = {
+    ...goal,
+    version: '1.0.0',
+    description: 'Set a daily clip target in Statistics, track your streak and get halfway and completion notifications.',
+    source: 'await vacnet.settings.define(' + JSON.stringify([{ key: 'target', label: 'Clips per day', type: 'number', default: 10, min: 1, max: 500 }], null, 2) + ');\nawait vacnet.tools.activate("daily-goal");',
+    store: LOCAL_CATALOG,
+  };
+  expect(realOldTimer.id).toBe('auto-slow-mo');
+  const upgraded = await updateStorePlugins([oldGoal], 'en', read, write, { mode: 'remote' });
+  expect(upgraded).toBe(true);
+  expect(write).toHaveBeenCalledWith(oldGoal, { ...goal, enabled: true }, LOCAL_CATALOG);
+});

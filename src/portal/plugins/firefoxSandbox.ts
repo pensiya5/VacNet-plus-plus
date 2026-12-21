@@ -8,10 +8,10 @@ let engine: Promise<QuickJSWASMModule> | undefined;
 
 // Only JSON crosses this boundary. Each plugin gets a separate heap and job queue.
 // This bootstrap runs inside QuickJS, never in the browser's JavaScript realm.
-const bootstrap = () => `(function (send, schedule, cancel, format, events) {
+const bootstrap = () => `(function (send, schedule, cancel, intl, now, parseUrl, events) {
   "use strict";
   // Keep the host callbacks out of the global scope of the plugin factory.
-  for (const key of ["send", "schedule", "cancel", "format"]) delete globalThis[key];
+  for (const key of ["send", "schedule", "cancel", "intl", "now", "parseUrl"]) delete globalThis[key];
   const timers = new Map();
   let next = 0;
   function timer(repeat, callback, delay, args) {
@@ -26,14 +26,250 @@ const bootstrap = () => `(function (send, schedule, cancel, format, events) {
   globalThis.clearTimeout = globalThis.clearInterval = id => {
     if (timers.delete(id)) cancel(id);
   };
-  globalThis.Intl = { NumberFormat: class {
-    constructor(locale, options) {
-      this.format = n => format(JSON.stringify([locale, options, Number(n)]));
+  globalThis.Intl = Object.freeze({
+    NumberFormat: class {
+      constructor(locale, options) {
+        this.format = n => intl('number', JSON.stringify([locale, options, Number(n)]));
+      }
+    },
+    DateTimeFormat: class {
+      constructor(locale, options) {
+        this.format = d => intl('date', JSON.stringify([locale, options, d instanceof Date ? d.getTime() : d]));
+      }
+    },
+  });
+  globalThis.performance = Object.freeze({ now: () => now() });
+
+  const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  const B64_LOOKUP = new Int16Array(128).fill(-1);
+  for (let i = 0; i < B64.length; i++) B64_LOOKUP[B64.charCodeAt(i)] = i;
+  globalThis.btoa = input => {
+    const str = String(input);
+    let out = '';
+    for (let i = 0; i < str.length; i += 3) {
+      const a = str.charCodeAt(i);
+      if (a > 255) throw new TypeError('InvalidCharacterError: The string contains characters outside the Latin1 range.');
+      const hasB = i + 1 < str.length;
+      const b = hasB ? str.charCodeAt(i + 1) : 0;
+      if (b > 255) throw new TypeError('InvalidCharacterError: The string contains characters outside the Latin1 range.');
+      const hasC = i + 2 < str.length;
+      const c = hasC ? str.charCodeAt(i + 2) : 0;
+      if (c > 255) throw new TypeError('InvalidCharacterError: The string contains characters outside the Latin1 range.');
+      const n = (a << 16) | (b << 8) | c;
+      out += B64[(n >> 18) & 63] + B64[(n >> 12) & 63] + (hasB ? B64[(n >> 6) & 63] : '=') + (hasC ? B64[n & 63] : '=');
     }
-  }};
+    return out;
+  };
+  globalThis.atob = input => {
+    const cleaned = String(input).replace(/[\\t\\n\\f\\r ]+/g, '');
+    if (cleaned.length % 4 === 1 || /[^A-Za-z0-9+/=]/.test(cleaned) || /=[^=]/.test(cleaned) || /===/.test(cleaned)) {
+      throw new TypeError('InvalidCharacterError: The string to be decoded is not correctly encoded.');
+    }
+    const pad = cleaned.endsWith('==') ? 2 : cleaned.endsWith('=') ? 1 : 0;
+    const len = cleaned.length;
+    let out = '';
+    for (let i = 0; i < len; i += 4) {
+      const c0 = B64_LOOKUP[cleaned.charCodeAt(i)];
+      const c1 = B64_LOOKUP[cleaned.charCodeAt(i + 1)];
+      const c2 = i + 2 < len - pad ? B64_LOOKUP[cleaned.charCodeAt(i + 2)] : 0;
+      const c3 = i + 3 < len - pad ? B64_LOOKUP[cleaned.charCodeAt(i + 3)] : 0;
+      if (c0 < 0 || c1 < 0 || c2 < 0 || c3 < 0) throw new TypeError('InvalidCharacterError');
+      const n = (c0 << 18) | (c1 << 12) | (c2 << 6) | c3;
+      out += String.fromCharCode((n >> 16) & 255);
+      if (i + 2 < len - pad) out += String.fromCharCode((n >> 8) & 255);
+      if (i + 3 < len - pad) out += String.fromCharCode(n & 255);
+    }
+    return out;
+  };
+
+  globalThis.TextEncoder = class TextEncoder {
+    get encoding() { return 'utf-8'; }
+    encode(input = '') {
+      const str = String(input);
+      const bytes = [];
+      for (let i = 0; i < str.length; i++) {
+        let code = str.charCodeAt(i);
+        if (code >= 0xd800 && code <= 0xdbff && i + 1 < str.length) {
+          const low = str.charCodeAt(i + 1);
+          if (low >= 0xdc00 && low <= 0xdfff) {
+            code = 0x10000 + ((code - 0xd800) << 10) + (low - 0xdc00);
+            i++;
+          } else code = 0xfffd;
+        } else if (code >= 0xd800 && code <= 0xdfff) {
+          code = 0xfffd;
+        }
+        if (code <= 0x7f) bytes.push(code);
+        else if (code <= 0x7ff) bytes.push(0xc0 | (code >> 6), 0x80 | (code & 63));
+        else if (code <= 0xffff) bytes.push(0xe0 | (code >> 12), 0x80 | ((code >> 6) & 63), 0x80 | (code & 63));
+        else bytes.push(0xf0 | (code >> 18), 0x80 | ((code >> 12) & 63), 0x80 | ((code >> 6) & 63), 0x80 | (code & 63));
+      }
+      return new Uint8Array(bytes);
+    }
+  };
+  globalThis.TextDecoder = class TextDecoder {
+    constructor(label = 'utf-8') {
+      const normalized = String(label).trim().toLowerCase();
+      if (normalized && normalized !== 'utf-8' && normalized !== 'utf8') {
+        throw new RangeError('Unsupported encoding: ' + label);
+      }
+      this.encoding = 'utf-8';
+    }
+    decode(input) {
+      if (input == null) return '';
+      const bytes = input instanceof ArrayBuffer
+        ? new Uint8Array(input)
+        : ArrayBuffer.isView(input)
+          ? new Uint8Array(input.buffer, input.byteOffset, input.byteLength)
+          : (() => { throw new TypeError('Expected BufferSource'); })();
+      let out = '';
+      for (let i = 0; i < bytes.length;) {
+        const b0 = bytes[i++];
+        if (b0 < 0x80) { out += String.fromCharCode(b0); continue; }
+        if ((b0 & 0xe0) === 0xc0 && i < bytes.length) {
+          const b1 = bytes[i];
+          if ((b1 & 0xc0) === 0x80) {
+            const cp = ((b0 & 0x1f) << 6) | (b1 & 0x3f);
+            if (cp >= 0x80) { i++; out += String.fromCharCode(cp); continue; }
+          }
+        } else if ((b0 & 0xf0) === 0xe0 && i + 1 < bytes.length) {
+          const b1 = bytes[i], b2 = bytes[i + 1];
+          if ((b1 & 0xc0) === 0x80 && (b2 & 0xc0) === 0x80) {
+            const cp = ((b0 & 0x0f) << 12) | ((b1 & 0x3f) << 6) | (b2 & 0x3f);
+            if (cp >= 0x800 && !(cp >= 0xd800 && cp <= 0xdfff)) { i += 2; out += String.fromCharCode(cp); continue; }
+          }
+        } else if ((b0 & 0xf8) === 0xf0 && i + 2 < bytes.length) {
+          const b1 = bytes[i], b2 = bytes[i + 1], b3 = bytes[i + 2];
+          if ((b1 & 0xc0) === 0x80 && (b2 & 0xc0) === 0x80 && (b3 & 0xc0) === 0x80) {
+            const cp = ((b0 & 0x07) << 18) | ((b1 & 0x3f) << 12) | ((b2 & 0x3f) << 6) | (b3 & 0x3f);
+            if (cp >= 0x10000 && cp <= 0x10ffff) {
+              i += 3;
+              const off = cp - 0x10000;
+              out += String.fromCharCode(0xd800 + (off >> 10), 0xdc00 + (off & 0x3ff));
+              continue;
+            }
+          }
+        }
+        out += '\\ufffd';
+      }
+      return out;
+    }
+  };
+
+  function encodeParam(str) {
+    return encodeURIComponent(String(str)).replace(/%20/g, '+')
+      .replace(/[!'()*]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase());
+  }
+  function decodeParam(str) {
+    return decodeURIComponent(String(str).replace(/\\+/g, ' '));
+  }
+  globalThis.URLSearchParams = class URLSearchParams {
+    constructor(init = '') {
+      this._entries = [];
+      if (init instanceof URLSearchParams) {
+        for (const [k, v] of init._entries) this._entries.push([k, v]);
+      } else if (Array.isArray(init)) {
+        for (const pair of init) {
+          if (!pair || pair.length !== 2) throw new TypeError('Each pair must contain two items');
+          this._entries.push([String(pair[0]), String(pair[1])]);
+        }
+      } else if (init && typeof init === 'object') {
+        for (const [k, v] of Object.entries(init)) this._entries.push([String(k), String(v)]);
+      } else if (typeof init === 'string' && init) {
+        const raw = init.startsWith('?') ? init.slice(1) : init;
+        for (const part of raw.split('&')) {
+          if (!part) continue;
+          const eq = part.indexOf('=');
+          const k = eq >= 0 ? part.slice(0, eq) : part;
+          const v = eq >= 0 ? part.slice(eq + 1) : '';
+          this._entries.push([decodeParam(k), decodeParam(v)]);
+        }
+      }
+    }
+    append(name, value) { this._entries.push([String(name), String(value)]); }
+    delete(name) { const k = String(name); this._entries = this._entries.filter(([key]) => key !== k); }
+    get(name) { const k = String(name); const found = this._entries.find(([key]) => key === k); return found ? found[1] : null; }
+    getAll(name) { const k = String(name); return this._entries.filter(([key]) => key === k).map(([, v]) => v); }
+    has(name) { const k = String(name); return this._entries.some(([key]) => key === k); }
+    set(name, value) {
+      const k = String(name), v = String(value);
+      let placed = false;
+      const next = [];
+      for (const [key, cur] of this._entries) {
+        if (key !== k) next.push([key, cur]);
+        else if (!placed) { next.push([k, v]); placed = true; }
+      }
+      if (!placed) next.push([k, v]);
+      this._entries = next;
+    }
+    entries() { return this._entries.map(([k, v]) => [k, v])[Symbol.iterator](); }
+    keys() { return this._entries.map(([k]) => k)[Symbol.iterator](); }
+    values() { return this._entries.map(([, v]) => v)[Symbol.iterator](); }
+    forEach(cb, thisArg) { for (const [k, v] of this._entries.slice()) cb.call(thisArg, v, k, this); }
+    [Symbol.iterator]() { return this.entries(); }
+    toString() { return this._entries.map(([k, v]) => encodeParam(k) + '=' + encodeParam(v)).join('&'); }
+  };
+
+  globalThis.URL = class URL {
+    constructor(input, base) {
+      const parsed = JSON.parse(parseUrl(String(input), base === undefined ? null : String(base)));
+      Object.assign(this, parsed);
+    }
+    get searchParams() { return new URLSearchParams(this.search); }
+    toString() { return this.href; }
+    toJSON() { return this.href; }
+  };
+
+  globalThis.structuredClone = function structuredClone(value, seen = new WeakMap()) {
+    if (value === null || typeof value !== 'object') return value;
+    if (seen.has(value)) return seen.get(value);
+    if (value instanceof Date) return new Date(value.getTime());
+    if (value instanceof RegExp) return new RegExp(value.source, value.flags);
+    if (value instanceof ArrayBuffer) return value.slice(0);
+    if (ArrayBuffer.isView(value)) {
+      const copy = value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength);
+      if (value instanceof DataView) return new DataView(copy);
+      return new value.constructor(copy);
+    }
+    if (Array.isArray(value)) {
+      const out = [];
+      seen.set(value, out);
+      for (let i = 0; i < value.length; i++) {
+        if (i in value) out[i] = structuredClone(value[i], seen);
+      }
+      return out;
+    }
+    if (value instanceof Map) {
+      const out = new Map();
+      seen.set(value, out);
+      for (const [k, v] of value.entries()) out.set(structuredClone(k, seen), structuredClone(v, seen));
+      return out;
+    }
+    if (value instanceof Set) {
+      const out = new Set();
+      seen.set(value, out);
+      for (const v of value.values()) out.add(structuredClone(v, seen));
+      return out;
+    }
+    const out = {};
+    seen.set(value, out);
+    for (const key of Object.keys(value)) out[key] = structuredClone(value[key], seen);
+    return out;
+  };
+
   const port = { start() {}, close() {}, postMessage(data) { send(JSON.stringify(data)); } };
   ${__VACNET_GUEST__}
   const controller = connectSandbox(port, new Set(events));
+  globalThis.queueMicrotask = fn => {
+    if (typeof fn !== 'function') throw new TypeError('Expected a function');
+    Promise.resolve().then(fn).catch(controller.fail);
+  };
+  globalThis.console = Object.freeze({
+    log: (...a) => controller.log(...a),
+    info: (...a) => controller.log(...a),
+    warn: (...a) => controller.log(...a),
+    error: (...a) => controller.log(...a),
+    debug: (...a) => controller.log(...a),
+  });
   return (kind, data) => {
     if (kind === 'close') return controller.close();
     if (kind === 'message') return port.onmessage({ data: JSON.parse(data) });
@@ -43,15 +279,20 @@ const bootstrap = () => `(function (send, schedule, cancel, format, events) {
     try { Promise.resolve(timer.callback(...timer.args)).catch(controller.fail); }
     catch (error) { controller.fail(error); }
   };
-})(send, schedule, cancel, format, ${JSON.stringify([...PLUGIN_STATE_EVENTS])})`;
+})(send, schedule, cancel, intl, now, parseUrl, ${JSON.stringify([...PLUGIN_STATE_EVENTS])})`;
 
 export function connectFirefoxSandbox(port: MessagePort, onError: (message: string) => void) {
   let stopped = false;
+  let disposed = false;
   let dispose: (() => void) | undefined;
+  const startedAt = performance.now();
   const fail = (error: unknown) => {
     if (!stopped) onError(error instanceof Error ? error.message : String(error));
   };
-  engine ??= newQuickJSWASMModuleFromVariant(variant);
+  engine ??= newQuickJSWASMModuleFromVariant(variant).catch(error => {
+    engine = undefined;
+    throw error;
+  });
   void engine.then(module => {
     if (stopped) return;
     const vm = module.newContext();
@@ -59,10 +300,13 @@ export function connectFirefoxSandbox(port: MessagePort, onError: (message: stri
     let deadline = 0;
     let receive: QuickJSHandle | undefined;
     dispose = () => {
+      if (disposed) return;
+      disposed = true;
       try { if (receive) dispatch('close', ''); } catch { /* discard the entire guest */ }
       for (const handle of timers.values()) window.clearTimeout(handle);
-      receive?.dispose();
-      vm.dispose();
+      timers.clear();
+      try { receive?.dispose(); } catch { /* already disposed */ }
+      try { vm.dispose(); } catch { /* already disposed */ }
     };
     vm.runtime.setMemoryLimit(24 * 1024 * 1024);
     vm.runtime.setMaxStackSize(512 * 1024);
@@ -111,9 +355,32 @@ export function connectFirefoxSandbox(port: MessagePort, onError: (message: stri
       window.clearTimeout(timers.get(id));
       timers.delete(id);
     });
-    expose('format', value => {
-      const [locale, options, number] = JSON.parse(vm.getString(value));
-      return vm.newString(new Intl.NumberFormat(locale ?? undefined, options ?? undefined).format(number));
+    expose('intl', (kind, value) => {
+      const mode = vm.getString(kind);
+      const [locale, options, raw] = JSON.parse(vm.getString(value));
+      if (mode === 'date') {
+        return vm.newString(new Intl.DateTimeFormat(locale ?? undefined, options ?? undefined).format(raw));
+      }
+      return vm.newString(new Intl.NumberFormat(locale ?? undefined, options ?? undefined).format(raw));
+    });
+    expose('now', () => vm.newNumber(performance.now() - startedAt));
+    expose('parseUrl', (input, base) => {
+      const rawInput = vm.getString(input);
+      const rawBase = vm.eq(base, vm.null) || vm.eq(base, vm.undefined) ? undefined : vm.getString(base);
+      const parsed = rawBase !== undefined ? new URL(rawInput, rawBase) : new URL(rawInput);
+      return vm.newString(JSON.stringify({
+        href: parsed.href,
+        origin: parsed.origin,
+        protocol: parsed.protocol,
+        username: parsed.username,
+        password: parsed.password,
+        host: parsed.host,
+        hostname: parsed.hostname,
+        port: parsed.port,
+        pathname: parsed.pathname,
+        search: parsed.search,
+        hash: parsed.hash,
+      }));
     });
     deadline = performance.now() + 1000;
     receive = vm.unwrapResult(vm.evalCode(bootstrap(), 'vacnet-guest.js'));

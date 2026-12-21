@@ -714,6 +714,8 @@ for (const format of ['legacy', 'modern']) {
         }
         return positions;
       };
+      await expect(page.locator('vacnet-live-player').getByRole('slider', { name: 'Шкала времени' }))
+        .toBeVisible({ timeout: 15_000 });
       const original = await geometry('initial');
       for (const name of ['Оригинальный VACNet', 'Linear', 'Carbon', 'Cobalt', 'Ultraviolet', 'LiveGlass']) {
         const id = name === 'Оригинальный VACNet' ? 'native' : name.toLowerCase().replace(' ', '-');

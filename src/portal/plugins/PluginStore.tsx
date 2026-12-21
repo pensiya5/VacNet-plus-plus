@@ -4,13 +4,14 @@ import { messages } from '../../i18n/messages';
 import { pluginCopy } from '../../i18n/pluginCopy';
 import { storeCopy } from '../../i18n/storeCopy';
 import { sendRuntimeMessage } from '../browserReview';
+import { LiveIcon, type LiveIconName } from '../LiveIcon';
 import { isNewerPackageVersion } from '../updateChecker';
 import { updateStorePlugins } from './pluginUpdates';
 import {
   storePackages, verifiedCatalog, verifiedPackage, type CatalogCategory, type CatalogEntry,
 } from './storePackages';
 import type { PluginDraft, StoredPluginDraft } from './pluginDrafts';
-import { LOCAL_CATALOG, STORE_CHANNEL, STORE_REPO, storeSource } from './storeProtocol';
+import { GITHUB_CATALOG, STORE_CHANNEL, STORE_REPO, storeSource } from './storeProtocol';
 import styles from '../portal.module.css';
 import live from '../live.module.css';
 
@@ -21,8 +22,6 @@ const STORE_CATEGORIES: Record<string, CatalogCategory> = {
   'custom-hotkeys': 'player',
   'auto-slow-mo': 'player',
   'review-timer': 'stats',
-  'sound-booster': 'audio',
-  'sound-pack': 'audio',
   'custom-background': 'look',
   'streamer-mode': 'look',
   'video-filters': 'look',
@@ -30,21 +29,23 @@ const STORE_CATEGORIES: Record<string, CatalogCategory> = {
   'session-insights': 'stats',
 };
 
-const STORE_ICONS: Record<string, string> = {
-  magnifier: '🔍',
-  'hold-slow-motion': '🐢',
-  'mouse-control': '🖱️',
-  'sound-booster': '🔊',
-  'custom-hotkeys': '🎹',
-  'streamer-mode': '🎥',
-  'custom-background': '🖼️',
-  'sound-pack': '🎵',
-  'daily-goal': '🔥',
-  'review-timer': '⏱️',
-  'video-filters': '🎨',
-  'auto-slow-mo': '🎬',
-  'session-insights': '📈',
+const STORE_ICON_NAMES: Record<string, LiveIconName> = {
+  magnifier: 'search',
+  'hold-slow-motion': 'slowMo',
+  'mouse-control': 'mouse',
+  'custom-hotkeys': 'keyboard',
+  'auto-slow-mo': 'film',
+  'streamer-mode': 'identityHidden',
+  'custom-background': 'image',
+  'video-filters': 'sliders',
+  'daily-goal': 'target',
+  'review-timer': 'timer',
+  'session-insights': 'chart',
 };
+
+export function pluginIconName(id: string): LiveIconName {
+  return STORE_ICON_NAMES[id] ?? 'plugin';
+}
 
 // Remember the chosen source while switching between the store and plugin settings on this page.
 let catalog: { url: string; entries: CatalogEntry[] } | undefined;
@@ -66,13 +67,12 @@ export function PluginStore({ locale, installed, matches, install, manage }: {
       author: item.author,
       description: item.description,
       category: STORE_CATEGORIES[item.id],
-      icon: STORE_ICONS[item.id] ?? '🧩',
       external: false,
     })),
     [items],
   );
   const [filter, setFilter] = useState('all');
-  const [url, setUrl] = useState(catalog?.url ?? LOCAL_CATALOG);
+  const [url, setUrl] = useState(catalog?.url ?? GITHUB_CATALOG);
   const [remote, setRemote] = useState<typeof catalog>(catalog);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -119,36 +119,56 @@ export function PluginStore({ locale, installed, matches, install, manage }: {
   }
 
   return <>
-    <details className={live.storeSource}>
-      <summary>{remote ? t.connected : t.offline} · {t.link}</summary>
-      <p className={styles.muted}>{t.private} <a href={STORE_REPO} target="_blank" rel="noopener noreferrer">GitHub ↗</a></p>
-      <label className={styles.field}>{t.link}<input value={url} type="url" disabled={busy}
-        onInput={e => { setUrl(e.currentTarget.value); setError(''); }} /></label>
-      <div className={live.pluginActions}>
-        <button type="button" className={styles.quiet} disabled={busy} onClick={() => void load()}>{t.connect}</button>
-        {remote && <button type="button" className={styles.quiet} disabled={busy}
-          onClick={() => { catalog = undefined; setRemote(undefined); setError(''); }}>{t.offline}</button>}
+    <details className={live.storeSource} data-connected={remote ? 'true' : 'false'}>
+      <summary>
+        <span className={live.storeSourceDot} aria-hidden="true" />
+        <span className={live.storeSourceLabel}>{remote ? t.connected : t.offline} · {t.link}</span>
+        <span className={live.disclosureChevron} aria-hidden="true"><LiveIcon name="chevronDown" /></span>
+      </summary>
+      <div className={live.storeSourceBody}>
+        <p className={styles.muted}>
+          {t.private}{' '}
+          <a className={live.storeRepoLink} href={STORE_REPO} target="_blank" rel="noopener noreferrer">
+            <span>GitHub</span>
+            <LiveIcon name="external" />
+          </a>
+        </p>
+        <label className={styles.field}>{t.link}<input value={url} type="url" disabled={busy}
+          onInput={e => { setUrl(e.currentTarget.value); setError(''); }} /></label>
+        <div className={live.pluginActions}>
+          <button type="button" className={styles.quiet + ' ' + live.outlineButton + ' ' + live.pluginItemButton}
+            disabled={busy} onClick={() => void load()}>{t.connect}</button>
+          {remote && <button type="button" className={styles.quiet + ' ' + live.outlineButton + ' ' + live.pluginItemButton}
+            disabled={busy} onClick={() => { catalog = undefined; setRemote(undefined); setError(''); }}>{t.offline}</button>}
+        </div>
       </div>
     </details>
     {error && <span role="alert" className={styles.error}>{error}</span>}
     <div className={live.storeFilters}>
-      {(['all','player','audio','look','stats'] as const).map(key =>
+      {(['all','player','look','stats'] as const).map(key =>
         <button type="button" key={key} aria-pressed={filter === key} onClick={() => setFilter(key)}>{t[key]}</button>)}
     </div>
-    {!list.length && <span className={styles.muted}>{t.empty}</span>}
+    {!list.length && <p className={live.emptyCard}>{t.empty}</p>}
     <ul className={live.storeList} aria-busy={busy}>
       {list.map((entry) => {
         const localized = !entry.external ? items.find((p) => p.id === entry.id && p.version === entry.version) : undefined;
         const display = localized ?? entry;
         const existing = installed.find((p) => p.id === entry.id);
         const canUpdate = Boolean(existing && isNewerPackageVersion(existing.version, entry.version));
-        const icon = entry.icon ?? STORE_ICONS[entry.id] ?? '🧩';
+        const buttonClass = canUpdate
+          ? styles.primary + ' ' + live.storeActionBtn
+          : existing
+            ? styles.quiet + ' ' + live.outlineButton + ' ' + live.storeActionBtn
+            : live.storeInstallBtn + ' ' + live.storeActionBtn;
         return <li key={entry.id}>
-          <div className={live.storeIcon} aria-hidden="true">{icon}</div>
-          <div><strong>{display.name}</strong><small>{display.author} · v{entry.version}</small></div>
+          <div className={live.storeIcon} aria-hidden="true"><LiveIcon name={pluginIconName(entry.id)} /></div>
+          <div className={live.storeCardMeta}>
+            <strong>{display.name}</strong>
+            <small>{display.author} · v{entry.version}</small>
+          </div>
           <button
             type="button"
-            className={existing && !canUpdate ? styles.quiet : styles.primary}
+            className={buttonClass}
             disabled={busy}
             onClick={() => existing && !canUpdate ? manage(entry.id) : void load(entry, canUpdate ? existing : undefined)}
           >
