@@ -1,6 +1,6 @@
 # VacNet++ privacy policy
 
-This policy covers the unofficial VacNet++ Chrome extension, versions 5.0 and 5.1. Some features depend on the version and your settings.
+This policy covers the unofficial VacNet++ browser extension for Chrome/Chromium and Firefox, versions 5.0 and 5.1. Some features depend on the version and your settings.
 
 ## Reviewing clips
 
@@ -14,7 +14,7 @@ The extension uses local browser storage for preferences, presets, statistics, r
 
 ## Update checks and optional plugins
 
-VacNet++ requests public release information from api.github.com when you open the review page and caches successful checks for six hours. Versions with a plugin catalog can also request catalogs and plugin packages from raw.githubusercontent.com or a configured local catalog for installation and updates. Package requests identify the requested plugin. These services receive normal network information such as your IP address and the requested path. See the [GitHub privacy statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement).
+VacNet++ requests public release information from api.github.com when you open the review page and caches successful checks for six hours. Versions with a plugin catalog can also request catalogs and plugin packages from the public GitHub catalog at raw.githubusercontent.com (`pensiya5/VacNet-plus-plus-plugins`) or a user-configured local catalog for installation and updates. Package requests identify the requested plugin. These services receive normal network information such as your IP address and the requested path. See the [GitHub privacy statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement).
 
 Only install plugins you trust. Depending on the permissions you grant, a plugin may read clip information, playback events, settings, statistics, history, verdicts or video frames, control playback, change or submit a verdict, or send data to a service running on your device through the loopback interface. Local services may process data independently. Disable or remove a plugin to stop its future activity.
 
