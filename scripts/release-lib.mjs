@@ -35,7 +35,7 @@ const EXPECTED_CONTENT_SCRIPTS = [
   },
 ];
 const EXPECTED_GECKO_ID = '@vacnet-rewrite.pensiya5';
-const EXPECTED_GECKO_MIN_VERSION = '140.0';
+const EXPECTED_GECKO_MIN_VERSION = '142.0';
 const EXPECTED_SANDBOX_MATCHES = ['https://www.counter-strike.net/*'];
 export const EXPECTED_HOST_PERMISSIONS = ['https://replay-video.valve.net/*'];
 

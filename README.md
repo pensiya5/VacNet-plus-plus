@@ -110,7 +110,7 @@ VacNet++ выбирает первый поддерживаемый язык и�
 5. Откройте или обновите [страницу проверки клипов](https://www.counter-strike.net/vacnet/clips).
 
 <details>
-<summary><strong>Firefox 140+ · временная установка</strong></summary>
+<summary><strong>Firefox 142+ · временная установка</strong></summary>
 
 1. Скачайте из [последнего релиза](https://github.com/pensiya5/VacNet-plus-plus/releases/latest) архив с окончанием `-firefox.zip` и распакуйте его.
 2. Откройте `about:debugging#/runtime/this-firefox`.

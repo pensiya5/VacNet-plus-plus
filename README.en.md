@@ -110,7 +110,7 @@ This guide covers version **5.1.0**. If only older releases are available, [buil
 5. Open or refresh the [clip review page](https://www.counter-strike.net/vacnet/clips).
 
 <details>
-<summary><strong>Firefox 140+ · temporary installation</strong></summary>
+<summary><strong>Firefox 142+ · temporary installation</strong></summary>
 
 1. Download the file ending in `-firefox.zip` from the [latest release](https://github.com/pensiya5/VacNet-plus-plus/releases/latest) and extract it.
 2. Open `about:debugging#/runtime/this-firefox`.
