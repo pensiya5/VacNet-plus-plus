@@ -62,7 +62,7 @@ In Chromium or Firefox, open **Plugins → Store**. Search by name or category, 
 
 **Mouse and magnifier.** Hold the right mouse button over the video and scroll to adjust magnification. You can remap the wheel, Shift + wheel and middle click in Mouse Control. While the lens is open, scrolling only changes magnification.
 
-All 11 packages work offline. To load from a link, expand **Catalog URL** and click **Load from link**. The default URL points to `https://raw.githubusercontent.com/pensiya5/VacNet-plus-plus-plugins/main/catalog.json` in the [public plugin repository](https://github.com/pensiya5/VacNet-plus-plus-plugins). For local development, `node serve.mjs` (`http://127.0.0.1:47815/catalog.json`) is also supported. The store verifies versions, permissions and SHA-256 checksums for external pure-JS packages. No GitHub token is needed in the extension.
+All 11 built-in plugins (`v1.0.0`) ship inside the extension and work offline. To connect a compatible local catalog, expand **Catalog URL**, paste a local loopback URL (such as `http://127.0.0.1:47815/catalog.json`) and click **Load from link**. The store verifies versions, permissions and SHA-256 checksums for external pure-JS packages.
 
 **Automatic plugin updates.** VacNet++ checks each plugin’s original catalog when the review page opens and every hour while it stays open. The built-in catalog ships with the extension. Linked plugins need access to the same catalog URL. Compatible updates install automatically and preserve settings. New permissions require approval. Locally edited copies stay unchanged.
 

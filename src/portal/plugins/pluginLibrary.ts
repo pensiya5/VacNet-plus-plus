@@ -261,19 +261,19 @@ export function pluginLibrary(locale: Locale): PluginDraft[] {
     };
   }
   return [
-    plugin('review-timer', '2.2.0', copy.timer, ui.timerInfo, ['ui.cards', 'player.read', 'clip.read', 'review.read'], timer, {
+    plugin('review-timer', '1.0.0', copy.timer, ui.timerInfo, ['ui.cards', 'player.read', 'clip.read', 'review.read'], timer, {
       locale, current: copy.pluginTimerCurrent, hour: ui.timerHour, sec: messages[locale].seconds,
     }),
-    plugin('video-filters', '1.1.0', ui.filters, ui.filtersInfo, ['ui.styles'], filters, {
+    plugin('video-filters', '1.0.0', ui.filters, ui.filtersInfo, ['ui.styles'], filters, {
       brightness: ui.brightness, contrast: ui.contrast, saturation: ui.saturation,
     }),
-    plugin('auto-slow-mo', '1.1.0', ui.autoSlowMo, ui.autoSlowMoInfo,
+    plugin('auto-slow-mo', '1.0.0', ui.autoSlowMo, ui.autoSlowMoInfo,
       ['clip.read', 'player.read', 'player.control', 'ui.cards'], autoSlowMo, {
         name: ui.autoSlowMo, enable: ui.autoSlowMoEnable, rate: ui.autoSlowMoRate,
         before: ui.autoSlowMoBefore, after: ui.autoSlowMoAfter, btn: ui.autoSlowMoBtn,
         loopBtn: ui.autoSlowMoLoop, loopTitle: ui.autoSlowMoLoopTitle, marker: ui.autoSlowMoMarker,
       }),
-    plugin('session-insights', '1.1.0', ui.insights, ui.insightsInfo,
+    plugin('session-insights', '1.0.0', ui.insights, ui.insightsInfo,
       ['clip.read', 'history.stats', 'player.read', 'review.read', 'ui.cards'], sessionInsights, {
         title: ui.insights, slot: ui.insightsSlot, breakEvery: ui.insightsBreak,
         notifyBreak: ui.insightsNotify, session: ui.insightsSession, pace: ui.insightsPace,

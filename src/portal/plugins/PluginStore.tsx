@@ -11,7 +11,7 @@ import {
   storePackages, verifiedCatalog, verifiedPackage, type CatalogCategory, type CatalogEntry,
 } from './storePackages';
 import type { PluginDraft, StoredPluginDraft } from './pluginDrafts';
-import { GITHUB_CATALOG, STORE_CHANNEL, STORE_REPO, storeSource } from './storeProtocol';
+import { LOCAL_CATALOG, STORE_CHANNEL, storeSource } from './storeProtocol';
 import styles from '../portal.module.css';
 import live from '../live.module.css';
 
@@ -72,7 +72,7 @@ export function PluginStore({ locale, installed, matches, install, manage }: {
     [items],
   );
   const [filter, setFilter] = useState('all');
-  const [url, setUrl] = useState(catalog?.url ?? GITHUB_CATALOG);
+  const [url, setUrl] = useState(catalog?.url ?? '');
   const [remote, setRemote] = useState<typeof catalog>(catalog);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -126,14 +126,8 @@ export function PluginStore({ locale, installed, matches, install, manage }: {
         <span className={live.disclosureChevron} aria-hidden="true"><LiveIcon name="chevronDown" /></span>
       </summary>
       <div className={live.storeSourceBody}>
-        <p className={styles.muted}>
-          {t.private}{' '}
-          <a className={live.storeRepoLink} href={STORE_REPO} target="_blank" rel="noopener noreferrer">
-            <span>GitHub</span>
-            <LiveIcon name="external" />
-          </a>
-        </p>
-        <label className={styles.field}>{t.link}<input value={url} type="url" disabled={busy}
+        <p className={styles.muted}>{t.private}</p>
+        <label className={styles.field}>{t.link}<input value={url} type="url" placeholder={LOCAL_CATALOG} disabled={busy}
           onInput={e => { setUrl(e.currentTarget.value); setError(''); }} /></label>
         <div className={live.pluginActions}>
           <button type="button" className={styles.quiet + ' ' + live.outlineButton + ' ' + live.pluginItemButton}

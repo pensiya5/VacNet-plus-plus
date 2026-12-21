@@ -3,7 +3,7 @@ import { dailyProgress, isGoal } from '../../../src/domain/dailyGoal';
 import type { HistoryRecord } from '../../../src/domain/history';
 import { exportPackage, isPluginDraft, sha256Hex } from '../../../src/portal/plugins/pluginDrafts';
 import { parseBuiltinToolScript, storePackages, verifiedCatalog, verifiedPackage } from '../../../src/portal/plugins/storePackages';
-import { GITHUB_CATALOG, LOCAL_CATALOG, STORE_CHANNEL, storeRequest } from '../../../src/portal/plugins/storeProtocol';
+import { LOCAL_CATALOG, STORE_CHANNEL, storeRequest } from '../../../src/portal/plugins/storeProtocol';
 
 it('uses local calendar days, excludes reports, counts each task once and handles raising target same day', () => {
   const now = new Date(2026, 0, 1, 0, 10);
@@ -26,13 +26,13 @@ it('uses local calendar days, excludes reports, counts each task once and handle
 it('limits links to catalog paths and constructs package URLs from validated IDs', () => {
   const request = { channel: STORE_CHANNEL, url: LOCAL_CATALOG };
   expect(storeRequest(request)).toBe(LOCAL_CATALOG);
-  expect(storeRequest({ ...request, url: GITHUB_CATALOG, id: 'mouse-control' }))
-    .toBe(GITHUB_CATALOG.replace('catalog.json', 'packages/mouse-control.vacplugin'));
+  expect(storeRequest({ ...request, url: LOCAL_CATALOG, id: 'mouse-control' }))
+    .toBe(LOCAL_CATALOG.replace('catalog.json', 'packages/mouse-control.vacplugin'));
   for (const id of ['../test', 'foo?token', '/test', 'a'.repeat(37)]) {
     expect(storeRequest({ ...request, id })).toBeUndefined();
   }
   for (const url of [LOCAL_CATALOG.replace('47815', '1000'), LOCAL_CATALOG.replace('47815', '99999'), LOCAL_CATALOG + '?key=secret', 'https://other.invalid/catalog.json',
-    LOCAL_CATALOG.replace('127.0.0.1', 'user:pass@127.0.0.1'), GITHUB_CATALOG + '#test']) {
+    LOCAL_CATALOG.replace('127.0.0.1', 'user:pass@127.0.0.1'), 'https://raw.githubusercontent.com/pensiya5/VacNet-plus-plus-plugins/main/catalog.json']) {
     expect(storeRequest({ ...request, url })).toBeUndefined();
   }
 });
@@ -65,9 +65,9 @@ it('rejects invalid declared checksums and substitutions for a bundled release',
   const changed = { ...timer, source: '// different script' };
   const text = exportPackage(changed);
   await expect(verifiedPackage(text, timer.id, await sha256Hex(text))).rejects.toThrow();
-  const update = exportPackage({ ...changed, version: '2.3.0' });
+  const update = exportPackage({ ...changed, version: '1.1.0' });
   await expect(verifiedPackage(update, timer.id, await sha256Hex(update))).resolves.toMatchObject({
-    version: '2.3.0', source: changed.source,
+    version: '1.1.0', source: changed.source,
   });
 });
 
@@ -78,6 +78,7 @@ it('verifies built-in packages strictly and accepts SHA-256-checked external pur
   for (const locale of ['en', 'ru', 'es', 'de', 'pt-BR', 'zh-CN'] as const) {
     const local = storePackages(locale);
     expect(local).toHaveLength(11);
+    expect(local.every(item => item.version === '1.0.0')).toBe(true);
     expect(local.every(isPluginDraft)).toBe(true);
     expect(verifiedCatalog(catalog(items), local).map(e => e.id)).toEqual(local.map(p => p.id));
     for (const item of local.slice(0, 7)) expect(item.permissions).toEqual(['tool.' + item.id]);

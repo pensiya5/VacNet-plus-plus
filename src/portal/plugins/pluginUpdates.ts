@@ -18,9 +18,10 @@ export function isCurrentBundledCopy(draft: PluginDraft) {
     storePackages(locale).some(item => item.id === draft.id && exportPackage(item) === text));
 }
 
-function eligible(current: PluginDraft, next: PluginDraft) {
+function eligible(current: PluginDraft, next: PluginDraft, allowLegacySameVersion = false) {
   return current.id === next.id && current.author === next.author && current.apiVersion === next.apiVersion
-    && isNewerPackageVersion(current.version, next.version)
+    && (isNewerPackageVersion(current.version, next.version)
+      || (allowLegacySameVersion && current.version === next.version && exportPackage(current) !== exportPackage(next)))
     && !!next.permissions?.every(grant => current.permissions?.includes(grant) && !SENSITIVE_PERMISSIONS.includes(grant));
 }
 
@@ -62,8 +63,9 @@ export async function updateStorePlugins(
     const isRemote = storeSource(store);
     if (mode === 'builtin' && isRemote) return;
     if (mode === 'remote' && !isRemote) return;
+    const allowLegacy = isOriginalGoal(current) || await isPreviousPackage(current);
     let next: PluginDraft | undefined;
-    if (store === 'builtin' && local && eligible(current, local)) next = local;
+    if (store === 'builtin' && local && eligible(current, local, allowLegacy)) next = local;
     if (isRemote) {
       const entries = await catalog(store);
       const entry = entries.find(item => item.id === current.id);
@@ -73,7 +75,7 @@ export async function updateStorePlugins(
           const pkg = await verifiedPackage(text, current.id, entry.sha256, locale);
           if (pkg.version === entry.version && eligible(current, pkg)) next = pkg;
         }
-      } else if (!entries.length && local && eligible(current, local) && await isBundledCopy(current)) {
+      } else if (!entries.length && local && eligible(current, local, allowLegacy) && await isBundledCopy(current)) {
         // Offline fallback: update an unmodified bundled copy even when its remote catalog is unreachable.
         next = local;
       }

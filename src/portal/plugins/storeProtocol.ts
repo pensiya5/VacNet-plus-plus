@@ -1,10 +1,7 @@
 export const STORE_CHANNEL = 'vacnet.plugin-store.v1';
 export const LOCAL_CATALOG = 'http://127.0.0.1:47815/catalog.json';
-export const GITHUB_CATALOG = 'https://raw.githubusercontent.com/pensiya5/VacNet-plus-plus-plugins/main/catalog.json';
-export const STORE_REPO = 'https://github.com/pensiya5/VacNet-plus-plus-plugins';
 
 export function storeSource(value: unknown): value is string {
-  if (value === GITHUB_CATALOG) return true;
   if (typeof value !== 'string' || !/^http:\/\/127\.0\.0\.1:(?:[1-9]\d{3}|[1-5]\d{4})\/catalog\.json$/.test(value)) return false;
   const port = Number(new URL(value).port);
   return port >= 1024 && port <= 59999;

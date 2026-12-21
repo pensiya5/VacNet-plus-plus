@@ -11,7 +11,7 @@ const current: StoredPluginDraft = {
 
 it('updates only unchanged store copies, keeping a disabled plugin disabled', async () => {
   const timer = storePackages('ru').find(p => p.id === 'review-timer')!;
-  const old = { ...timer, version: '2.1.0', source: '// older', enabled: false };
+  const old = { ...timer, version: '0.9.0', source: '// older', enabled: false };
   const write = vi.fn(async () => true);
   const read = vi.fn(async () => undefined);
   await updateStorePlugins([{ ...old, store: 'builtin' }, { ...old, source: '// edited' },
@@ -55,7 +55,7 @@ it('shares a catalog check and isolates missing, incompatible and corrupt packag
 
 it('supports builtin/remote modes and falls back offline for unmodified bundled plugins', async () => {
   const timer = storePackages('en').find(p => p.id === 'review-timer')!;
-  const old = { ...timer, version: '2.1.0', source: '// older', enabled: true };
+  const old = { ...timer, version: '0.9.0', source: '// older', enabled: true };
   const read = vi.fn(async () => null as unknown as string);
   const write = vi.fn(async () => ({ ok: true }));
   // mode: 'builtin' skips remote lookups entirely.
@@ -65,7 +65,7 @@ it('supports builtin/remote modes and falls back offline for unmodified bundled 
 
   // Remote mode falls back to bundled release when catalog is unreachable and copy is unmodified.
   const fallbackChanged = await updateStorePlugins(
-    [{ ...old, version: '2.2.0', source: timer.source, store: LOCAL_CATALOG }],
+    [{ ...old, version: '1.0.0', source: timer.source, store: LOCAL_CATALOG }],
     'en',
     read,
     write,

@@ -27,7 +27,7 @@ export function goalPlacementField(locale: Locale): Extract<PluginSettingField, 
 
 function tool(id: ToolId, name: string, description: string, fields: PluginSettingField[] = []): PluginDraft {
   return {
-    id, name, description, author: 'VacNet++', version: previousPackages.has(id) ? '1.1.0' : '1.0.0', enabled: true, apiVersion: 2,
+    id, name, description, author: 'VacNet++', version: '1.0.0', enabled: true, apiVersion: 2,
     permissions: [`tool.${id}`],
     source: (fields.length ? 'await vacnet.settings.define(' + JSON.stringify(fields, null, 2) + ');\n' : '')
       + 'await vacnet.tools.activate(' + JSON.stringify(id) + ');',
@@ -119,7 +119,7 @@ export function storePackages(locale: Locale): PluginDraft[] {
       range('position', ui.position, 50, 0, 100, 1, '%'),
       range('dim', ui.dim, 45, 0, 95, 5, '%'),
     ]),
-    { ...tool('daily-goal', ui.goal, ui.goalInfo, [goalTargetField(ui.clips), goalPlacementField(locale)]), version: '1.1.0' },
+    tool('daily-goal', ui.goal, ui.goalInfo, [goalTargetField(ui.clips), goalPlacementField(locale)]),
     ...pluginLibrary(locale),
   ];
 }

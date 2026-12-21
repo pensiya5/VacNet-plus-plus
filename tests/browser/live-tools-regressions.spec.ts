@@ -21,7 +21,8 @@ test('distinguishes store URL, download and verification failures and recovers o
     const summary = panel.locator('summary').filter({ hasText: 'Catalog URL' });
     await summary.click();
     const input = panel.locator('input[type=url]');
-    await expect(input).toHaveValue('https://raw.githubusercontent.com/pensiya5/VacNet-plus-plus-plugins/main/catalog.json');
+    await expect(input).toHaveValue('');
+    await expect(input).toHaveAttribute('placeholder', 'http://127.0.0.1:47815/catalog.json');
     const load = panel.getByRole('button', { name: 'Load from link' });
     const alert = panel.getByRole('alert');
     await input.fill(url + '?invalid');
@@ -58,7 +59,7 @@ test('distinguishes store URL, download and verification failures and recovers o
 test('auto-updates from the installed catalog while preserving settings and disabled state', async () => {
   const context = await openReviewFixture();
   let version = '1.0.0';
-  await context.route('https://raw.githubusercontent.com/pensiya5/VacNet-plus-plus-plugins/main/**', route => {
+  await context.route('http://127.0.0.1:47815/**', route => {
     const item = {
       id: 'local-example', name: 'Local Example', version, author: 'Fixture', apiVersion: 2, permissions: [],
       source: 'await vacnet.settings.define([{ key: "size", type: "number", label: "Example size", default: 10 }]);',
@@ -76,6 +77,7 @@ test('auto-updates from the installed catalog while preserving settings and disa
     await plugins.click();
     await panel.getByRole('button', { name: 'Store', exact: true }).click();
     await panel.locator('summary').filter({ hasText: 'Catalog URL' }).click();
+    await panel.locator('input[type=url]').fill('http://127.0.0.1:47815/catalog.json');
     await panel.getByRole('button', { name: 'Load from link' }).click();
     await expect(panel.getByText('Local Example', { exact: true })).toBeVisible();
     const install = panel.getByRole('button', { name: 'Install', exact: true });
@@ -234,7 +236,7 @@ test('daily goal adds placement to an existing Russian installation without rese
     const panel = page.locator('vacnet-live-panel');
     await page.locator('vacnet-live-tools').getByRole('button', { name: 'Плагины' }).click();
     await expect(panel.getByLabel('Клипов в день')).toHaveValue('17');
-    await expect(panel.getByText('v1.1.0', { exact: true })).toBeVisible();
+    await expect(panel.getByText('v1.0.0', { exact: true })).toBeVisible();
     await expect(panel.getByText(/Задайте цель в статистике/)).toHaveCount(0);
     await expect(panel.getByLabel('Показывать прогресс под панелью «Ваш вердикт»')).toBeChecked();
     await panel.screenshot({ path: 'artifacts/portal/daily-goal-settings-ru.png' });

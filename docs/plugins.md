@@ -32,8 +32,8 @@ Minimal `.vacplugin` package:
 }
 ```
 
-### Publishing to a public or local Store catalog
-Open **Plugins → Store → Catalog URL → Load from link** to load the default public catalog (`https://raw.githubusercontent.com/pensiya5/VacNet-plus-plus-plugins/main/catalog.json`) from the [public plugin repository](https://github.com/pensiya5/VacNet-plus-plus-plugins). For local testing, run `node serve.mjs` in its checkout and use `http://127.0.0.1:47815/catalog.json`.
+### Connecting a local Store catalog
+The **Catalog URL** field under **Plugins → Store** starts empty so you can optionally paste a compatible local catalog URL (for example, `http://127.0.0.1:47815/catalog.json`) and click **Load from link**. All 11 built-in plugins (`v1.0.0`) are already bundled offline in the extension.
 
 `catalog.json` schema (`version: 1`):
 
@@ -60,8 +60,8 @@ Open **Plugins → Store → Catalog URL → Load from link** to load the defaul
 - Changing a plugin's source or metadata detaches it from automatic updates. Updates preserve settings, files, plugin data and enabled state. The catalog URL is local to the installation and excluded from exports.
 - A catalog entry matching a bundled ID and version must contain the original package. A declared digest must be valid even for bundled releases. Publish script changes under a new version. Packages with `tool.*` permissions must match a bundled release or its recognized migration copy.
 - If Firefox cannot load a catalog that works in Chromium, check whether the server allows `moz-extension://` origins. Restart the server after updating it. If you run it on a different port, enter the matching URL in the Store. The bundled catalog works without a server.
-- Allowed catalog URLs: IPv4 loopback (`http://127.0.0.1:<1024-59999>/catalog.json`) and the fixed official raw GitHub catalog URL. Requests send no credentials, reject redirects, and cap responses at 512 KiB.
-- Regenerate the 11 built-in packages and `catalog.json` with `node scripts/export-plugin-store.mjs ../VacNet-plus-plus-plugins` (Node.js 24+ with `registerHooks` and TypeScript stripping).
+- Allowed catalog URLs: IPv4 loopback only (`http://127.0.0.1:<1024-59999>/catalog.json`). Requests send no credentials, reject redirects, and cap responses at 512 KiB.
+- Regenerate the 11 built-in packages and `catalog.json` with `node scripts/export-plugin-store.mjs <catalog-dir>` (Node.js 24+ with `registerHooks` and TypeScript stripping).
 
 ---
 

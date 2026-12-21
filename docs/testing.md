@@ -2,15 +2,15 @@
 
 2026-12-21 · Windows · Node.js v26.13.1
 
-`npm run check:all` passed: TypeScript (`wxt prepare && tsc --noEmit`) passed with 0 errors, Vitest passed 133 tests across 24 files, and Playwright passed 73 local Chromium fixture tests with `--workers=1` (including the default public GitHub catalog URL and local loopback catalog fallback). After raising Firefox `browser_specific_settings.gecko.strict_min_version` to `142.0`, `npm run typecheck`, Vitest (24 files, 133 tests), and `npm run zip` passed; the Chrome ZIP SHA-256 remained unchanged (`18351894dae96944ea65760a21c2784b8d73ec55b334391d7395357cb49c614f`).
+`npm run check:all` passed: TypeScript (`wxt prepare && tsc --noEmit`) passed with 0 errors, Vitest passed 133 tests across 24 files, and Playwright passed 73 local Chromium fixture tests with `--workers=1`. All 6 `_locales/*/messages.json` files set `extensionName` to `VacNet++` (no `(Unofficial)` suffix). All 11 built-in plugins ship offline at version `1.0.0` (audio plugins removed). The Store **Catalog URL** field starts empty and accepts only user-entered IPv4 loopback URLs (`http://127.0.0.1:<1024-59999>/catalog.json`).
 
 Both MV3 builds passed `npm run verify:builds` and match `.output/releases/SHA256SUMS.txt`:
 
-- Chrome MV3 (`vacnet-plus-plus-5.1.0-chrome.zip`, 25 files, 385,742 bytes): excludes `browser_specific_settings` and `licenses/quickjs.txt`; isolates plugins in `plugin-sandbox.html`.
-- Firefox MV3 (`vacnet-plus-plus-5.1.0-firefox.zip`, 24 files, 661,659 bytes): declares `strict_min_version: "142.0"` and `data_collection_permissions: { required: ["none"] }`, ships `licenses/quickjs.txt` for the bundled QuickJS WASM engine, and excludes `plugin-sandbox.html`.
-- `addons-linter` 10.18.0 on `vacnet-plus-plus-5.1.0-firefox.zip` returned 0 errors, 0 notices, and 2 bundler `UNSAFE_VAR_ASSIGNMENT` (`innerHTML`) warnings in `content-scripts/portal-pages.js` and `content-scripts/live-review.js`.
+- Chrome MV3 (`vacnet-plus-plus-5.1.0-chrome.zip`, 25 files, 385,425 bytes, sha256 `004bbfa66921790f49339a7ebe473f02c1de6baf16bc5aac43a2150dbf3e9367`): excludes `browser_specific_settings` and `licenses/quickjs.txt`; isolates plugins in `plugin-sandbox.html`.
+- Firefox MV3 (`vacnet-plus-plus-5.1.0-firefox.zip`, 24 files, 661,384 bytes, sha256 `8e1a48bdd01f15f84475f5d9d171e92d6226802138015c4e34d50a48c8658556`): declares `strict_min_version: "142.0"` and `data_collection_permissions: { required: ["none"] }`, ships `licenses/quickjs.txt` for the bundled QuickJS WASM engine, and excludes `plugin-sandbox.html`.
+- `addons-linter` 10.18.0 on `vacnet-plus-plus-5.1.0-firefox.zip` returned 0 errors, 0 notices, and 2 bundler `UNSAFE_VAR_ASSIGNMENT` (`innerHTML`) warnings in `content-scripts/portal-pages.js` and `content-scripts/live-review.js` (Preact `11.0.1` runtime).
 
-The built-in store ships 11 plugins (audio plugins were removed): magnifier, hold-slow-motion, mouse-control, custom-hotkeys, streamer-mode, custom-background, daily-goal, review-timer, video-filters, auto-slow-mo, and session-insights.
+The built-in store ships 11 plugins at `v1.0.0`: magnifier, hold-slow-motion, mouse-control, custom-hotkeys, streamer-mode, custom-background, daily-goal, review-timer, video-filters, auto-slow-mo, and session-insights.
 
 Earlier on 2026-12-21, a local Firefox fixture probe (`artifacts/final-ff-probe.log`) installed and started all 11 bundled plugins plus a custom JS plugin, reloaded the fixture, and confirmed persisted goal state, Shift slow-motion speed/restoration, magnifier lens, timer, and custom card. Automated browser tests run against local Chromium fixtures only. Live authenticated VACNet portal operation, verdict delivery, and live Firefox portal behavior remain outside automated checks.
 
