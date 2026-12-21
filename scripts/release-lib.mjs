@@ -327,7 +327,7 @@ function validateChromeTarget(manifest, files, fileSet, errors) {
   if (manifest.browser_specific_settings !== undefined) {
     errors.push('Chrome manifest must not declare browser_specific_settings');
   }
-  if (!fileSet.has('licenses/quickjs.txt')) {
+  if (fileSet.has('licenses/quickjs.txt')) {
     errors.push('Chrome build must exclude licenses/quickjs.txt');
   }
   if (!fileSet.has('plugin-sandbox.html')) {
