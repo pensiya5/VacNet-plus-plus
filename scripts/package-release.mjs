@@ -56,6 +56,7 @@ async function main() {
   if (result.checksumsPath) {
     console.log(`Wrote checksums: ${result.checksumsPath}`);
   }
+  console.log(`GitHub release notes: ${path.join(result.outDir, `release-${result.version}.md`)}`);
 }
 
 main().catch((error) => {

@@ -551,7 +551,12 @@ test('enhances the native VACNet layout with shared geometry, toolbar, presets m
     await expect(footer.getByRole('dialog', { name: 'Updates' })).toBeVisible();
     await expect(footer.getByRole('button', { name: 'Check now', exact: true })).toBeVisible();
     await expect(footer.getByRole('dialog', { name: 'Updates' }).locator('input[type="checkbox"]')).toHaveCount(0);
-    await expect(footer.getByRole('link', { name: 'Open releases' })).toBeVisible();
+    const store = footer.getByRole('link', { name: 'Chrome Web Store' });
+    await expect(store).toBeVisible();
+    await expect(store).toHaveAttribute('href', 'https://chromewebstore.google.com/detail/bkabmibbnklmofdijibjgeilemfmkpgh');
+    await expect(store).toHaveAttribute('target', '_blank');
+    await expect(store).toHaveAttribute('rel', 'noopener noreferrer');
+    await expect(footer.getByRole('link', { name: 'Open releases' })).toHaveAttribute('href', /^https:\/\/github\.com\/pensiya5\/VacNet-plus-plus\/releases(\/|$)/);
     await page.keyboard.press('Escape');
     await expect(footer.getByRole('dialog', { name: 'Updates' })).toBeHidden();
 

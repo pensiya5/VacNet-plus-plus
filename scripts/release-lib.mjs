@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { lstat, mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import zlib, { deflateRawSync } from 'node:zlib';
+import { chromeStore, firefoxStore } from '../src/storeLinks.ts';
 
 export const REQUIRED_LOCALES = ['de', 'en', 'es', 'pt_BR', 'ru', 'zh_CN'];
 export const REQUIRED_LICENSES = ['liquid-glass-react', 'preact', 'preact-signals', 'videojs', 'Apache-2.0']
@@ -529,8 +530,24 @@ export async function verifyBuildDir(target, buildDir) {
   };
 }
 
+async function writeReleaseNotes(rootDir, outDir, version) {
+  const filename = `release-${version}.md`;
+  let notes;
+  try {
+    notes = await readFile(path.join(rootDir, 'docs', filename), 'utf8');
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+    notes = `# VacNet++ ${version}`;
+  }
+  const missing = [chromeStore, firefoxStore]
+    .filter(store => !notes.includes(`](${store.url})`))
+    .map(store => `[${store.name}](${store.url})`);
+  if (missing.length) notes = `${notes.trimEnd()}\n\n${missing.join(' · ')}\n`;
+  await writeFile(path.join(outDir, filename), notes, 'utf8');
+}
+
 /**
- * Verify and optionally package built Chrome MV3 / Firefox MV3 extensions into deterministic ZIPs + SHA256SUMS.txt.
+ * Verify and optionally package built extensions, checksums and GitHub release notes.
  * @param {{
  *   rootDir: string;
  *   targets?: Array<'chrome' | 'firefox'>;
@@ -653,6 +670,7 @@ export async function packageReleaseTargets(options) {
   const checksums = formatSha256Sums(checksumEntries);
   const checksumsPath = path.join(outDir, 'SHA256SUMS.txt');
   await writeFile(checksumsPath, checksums, 'utf8');
+  await writeReleaseNotes(rootDir, outDir, version);
 
   return {
     version,

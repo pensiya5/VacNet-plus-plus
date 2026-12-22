@@ -690,8 +690,19 @@ label.iconButton:focus-within { outline: 2px solid var(--vacnet-accent); outline
   font-size: 13px;
   text-decoration: none;
 }
-.updatesButton svg { width: 14px; height: 14px; }
+.updatesButton svg, .releasesLink svg { width: 14px; height: 14px; }
 .updatesButton:hover { background: color-mix(in srgb, var(--vacnet-accent) 22%, var(--vacnet-surface)); }
+.releasesLink {
+  display: inline-flex;
+  justify-self: start;
+  align-items: center;
+  gap: 6px;
+  min-height: 24px;
+  color: var(--vacnet-muted);
+  font-size: 13px;
+  text-decoration: none;
+}
+.releasesLink:is(:hover, :focus-visible) { color: var(--vacnet-text); text-decoration: underline; }
 
 /* Presets Card & Right Panels */
 .presetCard {

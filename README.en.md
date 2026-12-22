@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <a href="package.json"><img src="docs/badges/source.svg" alt="Source 5.1.0"></a>
+  <a href="package.json"><img src="docs/badges/source.svg" alt="Source 5.1.1"></a>
   <a href="#installation"><img src="docs/badges/chromium.svg" alt="Chromium MV3"></a>
   <a href="#installation"><img src="docs/badges/firefox.svg" alt="Firefox MV3"></a>
   <a href="LICENSE"><img src="docs/badges/license.svg" alt="GPL-3.0"></a>
@@ -20,7 +20,9 @@
 
 <p align="center">
   <strong>
-  <a href="https://github.com/pensiya5/VacNet-plus-plus/releases/latest">Download extension</a> ·
+  <a href="https://chromewebstore.google.com/detail/bkabmibbnklmofdijibjgeilemfmkpgh">Chrome Web Store</a> ·
+  <a href="https://addons.mozilla.org/en-US/firefox/addon/vacnet/">Firefox Add-ons</a> (not ready yet) ·
+  <a href="https://github.com/pensiya5/VacNet-plus-plus/releases/latest">Download ZIP</a> ·
   <a href="#features">Features</a> ·
   <a href="#installation">Installation</a> ·
   <a href="README.md" lang="ru">Русский</a>
@@ -43,7 +45,7 @@
 | 📊 **Statistics** | See today’s verdict distribution and active watch time for the session, excluding pauses, seeking and buffering. |
 | 🔎 **Metrics** | Open Developer metrics to inspect clip details, player status, the selected answer and the current submission step. |
 | 🧩 **Plugins** | Install the review timer or video filters, write your own or import `.js` and `.vacplugin` files in Chromium and Firefox. |
-| 🔄 **Updates** | VacNet++ checks GitHub for new releases automatically. Use the button at the bottom left to check immediately. Install updates manually. |
+| 🔄 **Updates** | Open Updates at the bottom left to check the latest GitHub release or visit the VacNet++ listing in your browser’s store. |
 | 🌙 **Appearance** | Choose from six themes, switch between light and dark modes and toggle background snow. Hide your nickname before recording your screen. |
 
 The buttons below the video open panels on the right. Press <kbd>Esc</kbd> to return to the verdict. [Screenshots](#screenshots) · [Keyboard shortcuts](#keyboard-shortcuts)
@@ -99,9 +101,12 @@ Captured on a local page with real CS2 footage, sample presets and example task 
 
 You need an account with access to the [VACNet portal](https://www.counter-strike.net/vacnet/clips) to review clips. VacNet++ cannot issue invitations.
 
-This guide covers version **5.1.0**. If only older releases are available, [build 5.1.0 from source](#build-from-source).
+- **Chrome and compatible browsers** · [Install from the Chrome Web Store](https://chromewebstore.google.com/detail/bkabmibbnklmofdijibjgeilemfmkpgh)
+- **Firefox 142+** · The [Firefox Add-ons](https://addons.mozilla.org/en-US/firefox/addon/vacnet/) version is not ready yet. In the meantime, you can temporarily install the extension from the ZIP.
 
-### Chrome, Edge, Brave and other Chromium browsers
+Your browser automatically updates extensions installed from a store. Version **5.1.1** may appear on GitHub before it reaches the stores.
+
+### Install from a ZIP in Chrome, Edge, Brave and other Chromium browsers
 
 1. Download the file ending in `-chrome.zip` from **Assets** in the [latest release](https://github.com/pensiya5/VacNet-plus-plus/releases/latest).
 2. Extract the archive to a folder you can keep in place.
@@ -121,7 +126,7 @@ You’ll need to load the extension again each time you restart Firefox.
 
 </details>
 
-**Updating the extension.** Save a backup via **Clip history → Download backup**. Extract the new archive into the same folder, replacing the old files. Reload the extension in your browser and refresh the VACNet tab.
+**Updating from a ZIP.** Save a backup via **Clip history → Download backup**. Extract the new archive into the same folder, replacing the old files. Reload the extension in your browser and refresh the VACNet tab.
 
 ## Keyboard shortcuts
 
@@ -163,6 +168,8 @@ npm run build:all
 ```
 
 Load the `.output/chrome-mv3/` folder in Chromium or select `.output/firefox-mv3/manifest.json` in Firefox. Run `npm run zip` to create the archives and `SHA256SUMS.txt` in `.output/releases/`.
+
+Use `.output/releases/release-<version>.md` for the GitHub release description. The `npm run zip` command reads `docs/release-<version>.md` and adds any missing store links. If there are no notes yet, it creates a draft with the version and both links.
 
 <details>
 <summary><strong>Checks and project structure</strong></summary>

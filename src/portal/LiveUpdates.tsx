@@ -2,6 +2,7 @@ import type { Ref } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import { liveCopy } from '../i18n/liveCopy';
 import { messages, type Locale } from '../i18n/messages';
+import { chromeStore, firefoxStore } from '../storeLinks';
 import { readExtensionVersion, sendRuntimeMessage } from './browserReview';
 import { LiveGlass } from './LiveGlass';
 import { LiveIcon } from './LiveIcon';
@@ -9,6 +10,8 @@ import { RELEASES_PAGE_URL, UPDATE_CHECK_CHANNEL, type UpdateCheckStatus } from 
 import type { LiveState } from './useLiveState';
 import live from './live.module.css';
 import styles from './portal.module.css';
+
+const store = import.meta.env.FIREFOX ? firefoxStore : chromeStore;
 
 export function LiveUpdates({ locale, liveState, containerRef, open, onToggle }: {
   locale: Locale;
@@ -76,11 +79,15 @@ export function LiveUpdates({ locale, liveState, containerRef, open, onToggle }:
               disabled={checkingUpdates} onClick={() => void checkUpdatesNow()}>
               {checkingUpdates ? t.checkingUpdates : copy.checkUpdatesNow}
             </button>
-            <a className={live.updatesButton} href={updateStatus?.releaseUrl ?? RELEASES_PAGE_URL} target="_blank" rel="noopener noreferrer">
-              {copy.updatesReleases}
+            <a className={live.updatesButton} href={store.url} target="_blank" rel="noopener noreferrer">
+              {store.name}
               <LiveIcon name="external" />
             </a>
           </div>
+          <a className={live.releasesLink} href={updateStatus?.releaseUrl ?? RELEASES_PAGE_URL} target="_blank" rel="noopener noreferrer">
+            <LiveIcon name="source" />
+            {copy.updatesReleases}
+          </a>
         </div>
       )}
       <button type="button" className={live.updatesToggle} aria-label={copy.updates} title={copy.updates}

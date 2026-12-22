@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <a href="package.json"><img src="docs/badges/source.svg" alt="Source 5.1.0"></a>
+  <a href="package.json"><img src="docs/badges/source.svg" alt="Source 5.1.1"></a>
   <a href="#установка"><img src="docs/badges/chromium.svg" alt="Chromium MV3"></a>
   <a href="#установка"><img src="docs/badges/firefox.svg" alt="Firefox MV3"></a>
   <a href="LICENSE"><img src="docs/badges/license.svg" alt="GPL-3.0"></a>
@@ -20,7 +20,9 @@
 
 <p align="center">
   <strong>
-  <a href="https://github.com/pensiya5/VacNet-plus-plus/releases/latest">Скачать расширение</a> ·
+  <a href="https://chromewebstore.google.com/detail/bkabmibbnklmofdijibjgeilemfmkpgh">Chrome Web Store</a> ·
+  <a href="https://addons.mozilla.org/en-US/firefox/addon/vacnet/">Firefox Add-ons</a> (версия ещё не готова) ·
+  <a href="https://github.com/pensiya5/VacNet-plus-plus/releases/latest">Скачать ZIP</a> ·
   <a href="#возможности">Возможности</a> ·
   <a href="#установка">Установка</a> ·
   <a href="README.en.md" lang="en">English</a>
@@ -43,7 +45,7 @@
 | 📊 **Статистика** | Посмотрите распределение ответов за день и время просмотра за сессию. Паузы, перемотки и загрузка в него не входят. |
 | 🔎 **Метрики** | Откройте «Метрики разработчика», чтобы увидеть данные клипа, состояние плеера, выбранный ответ и этап отправки. |
 | 🧩 **Плагины** | Установите таймер проверки или фильтры видео, напишите свой или импортируйте `.js` и `.vacplugin`. Доступно в Chromium и Firefox. |
-| 🔄 **Обновления** | Расширение автоматически проверяет релизы на GitHub. Кнопка слева внизу запускает проверку сразу. Новую версию вы устанавливаете вручную. |
+| 🔄 **Обновления** | Откройте «Обновления» слева внизу, чтобы проверить последнюю версию на GitHub или перейти на страницу VacNet++ в магазине браузера. |
 | 🌙 **Оформление** | Выберите одну из шести тем, светлый или тёмный режим и фоновый снег. Перед записью экрана можно скрыть никнейм. |
 
 Кнопки под видео открывают панели справа от плеера. Нажмите <kbd>Esc</kbd>, чтобы вернуться к вердикту. [Скриншоты](#скриншоты) · [Горячие клавиши](#горячие-клавиши)
@@ -99,9 +101,12 @@ VacNet++ выбирает первый поддерживаемый язык и�
 
 Для проверки нужен аккаунт с доступом к [порталу VACNet](https://www.counter-strike.net/vacnet/clips). Расширение не выдаёт приглашений.
 
-Этот README описывает версию **5.1.0**. Если в релизах доступна только более ранняя версия, [соберите 5.1.0 из исходников](#сборка-из-исходников).
+- **Chrome и совместимые браузеры** · [Установить из Chrome Web Store](https://chromewebstore.google.com/detail/bkabmibbnklmofdijibjgeilemfmkpgh)
+- **Firefox 142+** · Версия для [Firefox Add-ons](https://addons.mozilla.org/en-US/firefox/addon/vacnet/) ещё не готова. Пока можно временно установить расширение из ZIP.
 
-### Chrome, Edge, Brave и другие браузеры на Chromium
+Если вы установили расширение из магазина, браузер обновляет его автоматически. Версия **5.1.1** может появиться в магазине позже, чем на GitHub.
+
+### Установка из ZIP в Chrome, Edge, Brave и других браузерах на Chromium
 
 1. В разделе **Assets** [последнего релиза](https://github.com/pensiya5/VacNet-plus-plus/releases/latest) скачайте архив с окончанием `-chrome.zip`.
 2. Распакуйте архив в постоянную папку.
@@ -121,7 +126,7 @@ VacNet++ выбирает первый поддерживаемый язык и�
 
 </details>
 
-**Как обновиться.** Сохраните резервную копию через **Журнал клипов → Скачать базу**. Распакуйте новую версию в ту же папку с заменой файлов, перезагрузите расширение в браузере и обновите вкладку VACNet.
+**Обновление из ZIP.** Сохраните резервную копию через **Журнал клипов → Скачать базу**. Распакуйте новую версию в ту же папку с заменой файлов, перезагрузите расширение в браузере и обновите вкладку VACNet.
 
 ## Горячие клавиши
 
@@ -163,6 +168,8 @@ npm run build:all
 ```
 
 Для Chromium выберите папку `.output/chrome-mv3/`, для Firefox — файл `.output/firefox-mv3/manifest.json`. Команда `npm run zip` создаёт архивы и `SHA256SUMS.txt` в `.output/releases/`.
+
+Для публикации на GitHub используйте `.output/releases/release-<версия>.md`. Команда `npm run zip` берёт текст из `docs/release-<версия>.md` и добавляет недостающие ссылки на оба магазина. Если описания ещё нет, команда создаёт заготовку с номером версии и ссылками.
 
 <details>
 <summary><strong>Проверки и структура проекта</strong></summary>

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { inflateRawSync } from 'node:zlib';
 import { afterEach, expect, it } from 'vitest';
+import { chromeStore, firefoxStore } from '../../../src/storeLinks';
 import {
   crc32,
   createZipBuffer,
@@ -378,6 +379,9 @@ it('packages verified targets, writes SHA256SUMS.txt, and preserves unrelated re
   await expect(packageReleaseTargets({ rootDir: root, version: '5.0.1', verifyOnly: true }))
     .rejects.toThrow(/manifest version 5\.0\.0\.2 does not match package version 5\.0\.1/);
   await expect(stat(path.join(outDir, 'SHA256SUMS.txt'))).rejects.toThrow();
+  const notesFile = 'release-5.0.0-alpha.2.md';
+  const notesPath = path.join(outDir, notesFile);
+  await expect(stat(notesPath)).rejects.toThrow();
 
   // Package both targets together.
   const packed = await packageReleaseTargets({ rootDir: root });
@@ -386,6 +390,9 @@ it('packages verified targets, writes SHA256SUMS.txt, and preserves unrelated re
     'vacnet-plus-plus-5.0.0-alpha.2-firefox.zip',
   ]);
   expect(await readFile(unrelatedPath, 'utf8')).toBe('preserve-me');
+  const notes = await readFile(notesPath, 'utf8');
+  expect(notes).toContain(`[Chrome Web Store](${chromeStore.url})`);
+  expect(notes).toContain(`[Firefox Add-ons](${firefoxStore.url})`);
 
   const chromeZipBytes = await readFile(path.join(outDir, 'vacnet-plus-plus-5.0.0-alpha.2-chrome.zip'));
   const firefoxZipBytes = await readFile(path.join(outDir, 'vacnet-plus-plus-5.0.0-alpha.2-firefox.zip'));
@@ -399,8 +406,12 @@ it('packages verified targets, writes SHA256SUMS.txt, and preserves unrelated re
   expect(await readFile(path.join(outDir, 'SHA256SUMS.txt'), 'utf8')).toBe(expectedSums);
 
   // Re-packaging a single target keeps both checksums for the current version in SHA256SUMS.txt.
+  await mkdir(path.join(root, 'docs'));
+  const draft = `Release details\n\n[Chrome Web Store](${chromeStore.url})`;
+  await writeFile(path.join(root, 'docs', notesFile), draft);
   const chromeOnly = await packageReleaseTargets({ rootDir: root, targets: ['chrome'] });
   expect(chromeOnly.archives).toHaveLength(1);
+  expect(await readFile(notesPath, 'utf8')).toBe(`${draft}\n\n[Firefox Add-ons](${firefoxStore.url})\n`);
   expect(await readFile(path.join(outDir, 'SHA256SUMS.txt'), 'utf8')).toBe(expectedSums);
 
   // Failing verification leaves no partial archives behind when targeting a broken build.

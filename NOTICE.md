@@ -1,6 +1,6 @@
 # Notices
 
-VacNet++ 5.1.0 is an unofficial, independently implemented browser extension for the VACNet review page. It is not affiliated with or endorsed by Valve Corporation.
+VacNet++ 5.1.1 is an unofficial, independently implemented browser extension for the VACNet review page. It is not affiliated with or endorsed by Valve Corporation.
 
 This codebase and visual shell were written from scratch for version 5.0. The toolbar icon adapts the project owner's own VacNet++ artwork.
 
