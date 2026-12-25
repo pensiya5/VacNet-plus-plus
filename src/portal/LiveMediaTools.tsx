@@ -75,11 +75,11 @@ function sameDiscretePlayback(a: DiscretePlayback, b: DiscretePlayback) {
     && a.playbackRate === b.playbackRate && a.volume === b.volume && a.muted === b.muted;
 }
 
-export function LiveMediaTools({ pluginExtras, review, liveState, triggerOverlay, panelOpen, onBindCommand, onBindUiState }: {
+export function LiveMediaTools({ pluginExtras, review, liveState, triggerOverlay, modalOpen, onBindCommand, onBindUiState }: {
   liveState: LiveState;
   review: NativeReview;
   triggerOverlay?: HTMLElement;
-  panelOpen: () => boolean;
+  modalOpen: () => boolean;
   pluginExtras?: import('@preact/signals').Signal<import('./plugins/pluginPlayer').PlayerExtras | undefined>;
   onBindCommand?: (runner: ((command: PluginPlayerCommand) => boolean) | undefined) => void;
   onBindUiState?: (getter: (() => { zoom: 1 | 2; fullscreen: boolean }) | undefined) => void;
@@ -116,6 +116,7 @@ export function LiveMediaTools({ pluginExtras, review, liveState, triggerOverlay
   const clipTriggerRef = useRef<number | undefined>(undefined);
   const hoveringTriggerRef = useRef(false);
   const preferenceRef = useRef<PlayerPreferences | undefined>(undefined);
+  const [pendingSaves, setPendingSaves] = useState(0);
   const panRef = useRef<PanOffset>(ZERO_PAN);
   const [zoomLevel, setZoomLevel] = useState<1 | 2>(() => state?.settings.player.zoom ?? 1);
   const uiStateRef = useRef<{ zoom: 1 | 2; fullscreen: boolean }>({ zoom: zoomLevel, fullscreen });
@@ -125,7 +126,7 @@ export function LiveMediaTools({ pluginExtras, review, liveState, triggerOverlay
     onBindUiState(() => uiStateRef.current);
     return () => onBindUiState(undefined);
   }, [onBindUiState]);
-  const keyboardAction = useRef<(event: KeyboardEvent) => void>(() => {});
+  const keyboardAction = useRef<(event: KeyboardEvent, pointerFocus: boolean) => void>(() => {});
   const runRef = useRef<(action: LiveMediaAction) => boolean>(() => false);
   const original = useRef({
     scale: video.style.scale,
@@ -319,7 +320,9 @@ export function LiveMediaTools({ pluginExtras, review, liveState, triggerOverlay
   }
 
   useLayoutEffect(() => {
-    if (!preferences) return;
+    // Older storage notifications can arrive between rapid shortcut presses.
+    // Keep the locally applied preferences until the last write completes.
+    if (!preferences || pendingSaves > 0) return;
     const previous = preferenceRef.current;
     applyPreferences({
       rate: previous?.rate !== preferences.rate ? preferences.rate : undefined,
@@ -330,7 +333,7 @@ export function LiveMediaTools({ pluginExtras, review, liveState, triggerOverlay
     });
     if (previous?.zoom !== preferences.zoom) setZoomLevel(preferences.zoom);
     preferenceRef.current = preferences;
-  }, [preferences?.rate, preferences?.volume, preferences?.muted, preferences?.zoom, preferences?.fit]);
+  }, [pendingSaves, preferences?.rate, preferences?.volume, preferences?.muted, preferences?.zoom, preferences?.fit]);
 
   useLayoutEffect(() => {
     video.style.cursor = ready && zoomLevel === 2 ? 'grab' : original.current.cursor;
@@ -456,7 +459,9 @@ export function LiveMediaTools({ pluginExtras, review, liveState, triggerOverlay
     preferenceRef.current = { ...current, ...patch };
     if (patch.zoom !== undefined) setZoomLevel(patch.zoom);
     applyPreferences(patch);
-    void mutate({ type: 'update-settings', patch: { player: patch } });
+    setPendingSaves(count => count + 1);
+    void mutate({ type: 'update-settings', patch: { player: patch } })
+      .finally(() => setPendingSaves(count => count - 1));
   }
 
   const effectiveMarkerRef = useRef<number | undefined>(undefined);
@@ -525,7 +530,7 @@ export function LiveMediaTools({ pluginExtras, review, liveState, triggerOverlay
     return () => onBindCommand(undefined);
   }, [onBindCommand, video]);
 
-  keyboardAction.current = (event) => {
+  keyboardAction.current = (event, pointerFocus) => {
     if (popup && event.key === 'Escape') {
       event.preventDefault();
       event.stopPropagation();
@@ -533,9 +538,15 @@ export function LiveMediaTools({ pluginExtras, review, liveState, triggerOverlay
       setPopup(undefined);
       return;
     }
-    if (panelOpen()) return;
-    const shortcut = getReviewShortcut(event, pluginExtras?.peek()?.hotkeys);
-    if (typeof shortcut !== 'string' || shortcut === 'confirm' || shortcut === 'select-unclear' || !run(shortcut)) return;
+    if (modalOpen()) return;
+    const shortcut = getReviewShortcut(event, pluginExtras?.peek()?.hotkeys, {
+      playing: !video.paused && !video.ended, pointerFocus,
+    });
+    if (typeof shortcut !== 'string' || shortcut === 'confirm' || shortcut === 'select-unclear') return;
+    if (siteModalIsOpen(review)) return;
+    const pointerSpace = pointerFocus && event.key === ' ' && shortcut === 'toggle-playback';
+    // A playback lock must not redirect Space to the previously clicked button.
+    if (!run(shortcut) && !(pointerSpace && ready)) return;
     event.preventDefault();
     event.stopPropagation();
     if (shortcut === 'faster' || shortcut === 'slower') showOsd(`${preferenceRef.current?.rate ?? video.playbackRate}×`);
@@ -543,9 +554,27 @@ export function LiveMediaTools({ pluginExtras, review, liveState, triggerOverlay
     else if (shortcut === 'toggle-mute') showOsd((preferenceRef.current?.muted ?? video.muted) ? t.mute : t.unmute);
   };
   useEffect(() => {
-    const onKey = (event: KeyboardEvent) => keyboardAction.current(event);
+    // Keep Space available for keyboard navigation when a user tabs to a control.
+    let pointerFocus = false;
+    let spaceHandled = false;
+    const onPointer = () => { pointerFocus = true; };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Tab') pointerFocus = false;
+      if (event.key === ' ' && event.repeat && spaceHandled) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
+      const prevented = event.defaultPrevented;
+      keyboardAction.current(event, pointerFocus);
+      if (event.key === ' ') spaceHandled = !prevented && event.defaultPrevented;
+    };
+    window.addEventListener('pointerdown', onPointer, true);
     window.addEventListener('keydown', onKey, true);
-    return () => window.removeEventListener('keydown', onKey, true);
+    return () => {
+      window.removeEventListener('pointerdown', onPointer, true);
+      window.removeEventListener('keydown', onKey, true);
+    };
   }, []);
 
   if (!ready) return null;
@@ -652,13 +681,15 @@ export function LiveMediaTools({ pluginExtras, review, liveState, triggerOverlay
               aria-label={marker.label ? `${hoverVideoTime(marker.time)} · ${marker.label}` : hoverVideoTime(marker.time)}
               onClick={(event) => {
                 event.stopPropagation();
-                if (isCurrentNativeReview(review)) seekNativeVideo(review, player, marker.time);
+                if (!isCurrentNativeReview(review)) return;
+                seekNativeVideo(review, player, marker.time);
+                if (event.detail > 0) seekInputRef.current?.focus({ preventScroll: true });
               }}
             />
           ))}
         </div>
       )}
-      <input ref={seekInputRef} type="range" min="0" max={max} step="any"
+      <input ref={seekInputRef} type="range" data-player-range="" min="0" max={max} step="any"
         disabled={seekDisabled} aria-label={t.seek}
         onInput={(event) => {
           if (!isCurrentNativeReview(review)) return;
@@ -683,7 +714,7 @@ export function LiveMediaTools({ pluginExtras, review, liveState, triggerOverlay
       {volumeOpen && <div className={live.mediaPopover + ' ' + live.volumePopover}>
         {theme.isGlass && <LiveGlass radius={12} />}
         <span aria-hidden="true">{volumeText}</span>
-        <input type="range" aria-label={t.volume} aria-orientation="vertical" aria-valuetext={volumeText}
+        <input type="range" data-player-range="" aria-label={t.volume} aria-orientation="vertical" aria-valuetext={volumeText}
           min="0" max="1" step="0.05" value={level}
           style={{ '--volume': String(level) } as unknown as CSSProperties}
           onInput={(event) => {
@@ -711,7 +742,7 @@ export function LiveMediaTools({ pluginExtras, review, liveState, triggerOverlay
         onClick={(event) => {
           if (event.detail === 0) focusSpeed();
           else if (event instanceof PointerEvent && event.pointerType === 'touch') setPopup(speedOpen ? undefined : { kind: 'speed', touch: true });
-          else save({ rate: nextQuickSpeed(playbackRate) });
+          else save({ rate: nextQuickSpeed(preferenceRef.current?.rate ?? playbackRate) });
         }}>{playbackRate}×</button>
       {speedOpen && <div className={live.mediaPopover + ' ' + live.speedPopover}>
         {theme.isGlass && <LiveGlass radius={12} />}

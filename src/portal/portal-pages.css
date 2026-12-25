@@ -1,5 +1,5 @@
 @import './snow.css';
-@import './native-light.css';
+@import './native.css';
 @import './linear.css';
 
 /* Host-page styling for VACNet Welcome (/vacnet) and Create Invite (/vacnet/createinvite) pages. */
@@ -17,8 +17,6 @@ vacnet-portal-toolbar:not([data-vacnet-toolbar-active]) {
   display: none;
 }
 
-vacnet-portal-toolbar[data-vacnet-toolbar-original] { margin-block: 8px; }
-
 /* Leave room for the upward-opening mode picker even on short pages. */
 body:has([data-vacnet-portal-theme="native"]) {
   display: flex;
@@ -26,7 +24,6 @@ body:has([data-vacnet-portal-theme="native"]) {
   min-height: 100dvh;
   & .footer-container { margin-top: auto; }
   & :is(.PageHeader, .PageHeader .right) { flex-wrap: wrap; }
-  & .PageHeader .right a[href*="/oauth/logout"] { margin-inline-start: 8px; }
   & .invite-link-p { overflow-wrap: anywhere; }
   @media (max-width: 560px) {
     & :is(.vaclive-logo, .intro-text-container) {
@@ -43,23 +40,17 @@ body:has([data-vacnet-portal-theme="native"][data-vacnet-portal-light]) {
     border-color: var(--vacnet-live-border);
   }
   & :is(.CSLogo, .vaclive-logo) { filter: brightness(.2); }
-  & :is(.intro-text-container, .SecondaryButton) {
+  & .intro-text-container {
     background: var(--vacnet-live-surface);
     color: var(--vacnet-live-text);
     box-shadow: 0 0 0 1px var(--vacnet-live-border);
   }
   & :is(.intro-text-p, .footer-container p, .vacnet-nickname-mask) { color: var(--vacnet-live-muted); }
-  & :is(.PageHeader, .footer-buttons, .intro-text-p) a { color: var(--vacnet-live-accent); }
+  & :is(.PageHeader > p, .footer-buttons, .intro-text-p) a { color: var(--vacnet-live-accent); }
   & .invite-link-p {
     background: var(--vacnet-glass-inset);
     color: var(--vacnet-live-text);
   }
-  & .CopyToClipboardButton {
-    background: var(--vacnet-live-btn-bg);
-    color: var(--vacnet-live-btn-text);
-  }
-  & .CopyToClipboardButton:hover { background: var(--vacnet-live-primary-hover); }
-  & .SecondaryButton:hover { background: var(--vacnet-live-hover); }
 }
 
 [data-vacnet-portal-header][data-vacnet-toolbar-centered].PageHeader {
@@ -134,7 +125,7 @@ body:has([data-vacnet-portal-page]) .PageBackground {
   height: auto;
   box-sizing: border-box;
   padding: 6px clamp(16px, 2vw, 24px);
-  background: var(--vacnet-live-page);
+  background: var(--vacnet-live-page, transparent);
   border-bottom: 1px solid var(--vacnet-live-border);
   text-align: start;
 }
@@ -220,7 +211,7 @@ body:has([data-vacnet-portal-page]) .PageBackground {
 }
 
 [data-vacnet-portal-header] > :is(p, .right) a:focus-visible,
-body:has([data-vacnet-portal-page]) .footer-buttons > a:focus-visible {
+body:has([data-vacnet-portal-theme]) .footer-buttons > a:focus-visible {
   outline: 2px solid var(--vacnet-live-accent);
   outline-offset: 2px;
 }
@@ -314,7 +305,7 @@ body:has([data-vacnet-portal-page]) .footer-buttons > a:focus-visible {
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  [data-vacnet-portal-page] :is(.SecondaryButton, .CopyToClipboardButton),
+  [data-vacnet-portal-theme] :is(.SecondaryButton, .CopyToClipboardButton),
   [data-vacnet-portal-header] > :is(p, .right, .vacnet-source-link) a {
     transition: scale 120ms cubic-bezier(.23, 1, .32, 1), background-color 140ms ease,
       color 140ms ease, border-color 140ms ease;
@@ -332,8 +323,8 @@ body:has([data-vacnet-portal-page]) .footer-buttons > a:focus-visible {
   flex-wrap: wrap;
 }
 
-[data-vacnet-portal-page] .SecondaryButton,
-[data-vacnet-portal-page] .SecondaryButton:visited {
+[data-vacnet-portal-theme] .SecondaryButton,
+[data-vacnet-portal-theme] .SecondaryButton:visited {
   box-sizing: border-box;
   display: inline-flex;
   align-items: center;
@@ -352,29 +343,31 @@ body:has([data-vacnet-portal-page]) .footer-buttons > a:focus-visible {
   cursor: pointer;
 }
 
-[data-vacnet-portal-page] .SecondaryButton:hover {
+[data-vacnet-portal-theme] .SecondaryButton:hover {
   border-color: var(--vacnet-live-accent);
   background: color-mix(in srgb, var(--vacnet-live-accent) 12%, var(--vacnet-live-surface));
   filter: none;
 }
 
-[data-vacnet-portal-page] .CopyToClipboardButton,
-[data-vacnet-portal-page] .CopyToClipboardButton:visited {
+[data-vacnet-portal-theme] .CopyToClipboardButton,
+[data-vacnet-portal-theme] .CopyToClipboardButton:visited {
   box-sizing: border-box;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 8px;
-  min-width: 180px;
+  min-width: min(180px, 100%);
+  max-width: 100%;
   width: auto;
-  height: 40px;
-  padding: 0 20px;
+  height: auto;
+  min-height: 40px;
+  padding: 8px 20px;
   margin: 14px auto 0;
   border-radius: var(--vacnet-control-radius);
   border: 1px solid transparent;
   background: var(--vacnet-live-btn-bg, var(--vacnet-live-accent));
   color: var(--vacnet-live-btn-text, var(--vacnet-live-on-accent));
-  font: 600 14px/1 system-ui, sans-serif;
+  font: 600 14px/1.3 system-ui, sans-serif;
   text-decoration: none;
   cursor: pointer;
 }
@@ -383,7 +376,11 @@ body:has([data-vacnet-portal-page]) .footer-buttons > a:focus-visible {
   filter: brightness(1.08);
 }
 
-[data-vacnet-portal-page] :is(.SecondaryButton, .CopyToClipboardButton):focus-visible {
+[data-vacnet-portal-theme="native"] .CopyToClipboardButton:hover {
+  background: var(--vacnet-live-primary-hover);
+}
+
+[data-vacnet-portal-theme] :is(.SecondaryButton, .CopyToClipboardButton):focus-visible {
   outline: 2px solid var(--vacnet-live-accent);
   outline-offset: 2px;
 }

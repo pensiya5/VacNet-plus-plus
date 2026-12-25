@@ -1,5 +1,5 @@
 @import './snow.css';
-@import './native-light.css';
+@import './native.css';
 @import './linear.css';
 
 /* Host-page rules are enabled only while the corresponding extension mount exists. */
@@ -41,20 +41,6 @@ body:has([data-vacnet-review]) :is([data-vacnet-header], .page-container:has([da
 body:has([data-vacnet-theme="native"]) {
   --vacnet-verdict-positive-bg: #9c303c;
   --vacnet-verdict-negative-bg: #20734b;
-  --vacnet-live-text: #eef2f6;
-  --vacnet-live-muted: #b8c2cb;
-  --vacnet-live-accent: #83d8f4;
-  --vacnet-live-surface: #23282e;
-  --vacnet-control-radius: 6px;
-  --vacnet-live-disabled: #9da8b4;
-  --vacnet-live-btn-bg: #afe174;
-  --vacnet-live-btn-text: #17220d;
-  --vacnet-live-new: #afe174;
-  --vacnet-live-border: #3a424a;
-  --vacnet-live-hover: #313940;
-  --vacnet-glass-inset: #191d21;
-  --vacnet-panel-radius: 12px;
-  --vacnet-control-bg: #252a30;
 }
 body:has([data-vacnet-review]) .footer-container {
   overflow: visible;

@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { computeClipNovelty, limitHistory, selectHistory, summarizeHistory, type HistoryRecord } from '../../../src/domain/history';
+import { computeClipNovelty, limitHistory, mergeHistory, selectHistory, summarizeHistory, type HistoryRecord } from '../../../src/domain/history';
 
 function record(index: number): HistoryRecord {
   return {
@@ -11,6 +11,26 @@ function record(index: number): HistoryRecord {
     activeWatchSeconds: 1,
   };
 }
+
+it('merges by task across formats, keeps local verdicts and accepts distinct tasks for the same video', () => {
+  const local = { ...record(1), taskId: 'private-id', publishedTaskId: '123', videoId: 'a' };
+  const latest = { ...record(6), publishedTaskId: '456', videoId: 'a' };
+  const incoming = [
+    { ...record(2), taskId: '123' }, { ...record(3), taskId: 'private-id' },
+    { ...record(4), publishedTaskId: '456' }, { ...record(5), recordId: local.recordId }, latest,
+  ];
+  const merged = mergeHistory([local], incoming);
+  expect(merged).toEqual([local, latest]);
+  expect(mergeHistory(merged, incoming)).toEqual(merged);
+});
+
+it('limits the combined history after deduplication', () => {
+  const local = Array.from({ length: 1000 }, (_, index) => record(index));
+  const merged = mergeHistory(local, [record(999), record(1000)]);
+  expect(merged).toHaveLength(1000);
+  expect(merged[0]).toEqual(record(1));
+  expect(merged.at(-1)).toEqual(record(1000));
+});
 
 it('keeps only the newest 1000 history records', () => {
   const records = Array.from({ length: 1001 }, (_, index) => record(index));

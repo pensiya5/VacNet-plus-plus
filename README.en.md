@@ -21,7 +21,7 @@
 <p align="center">
   <strong>
   <a href="https://chromewebstore.google.com/detail/bkabmibbnklmofdijibjgeilemfmkpgh">Chrome Web Store</a> ·
-  <a href="https://addons.mozilla.org/en-US/firefox/addon/vacnet/">Firefox Add-ons</a> (not ready yet) ·
+  <a href="https://addons.mozilla.org/en-US/firefox/addon/vacnet/">Firefox Add-ons</a> ·
   <a href="https://github.com/pensiya5/VacNet-plus-plus/releases/latest">Download ZIP</a> ·
   <a href="#features">Features</a> ·
   <a href="#installation">Installation</a> ·
@@ -102,9 +102,9 @@ Captured on a local page with real CS2 footage, sample presets and example task 
 You need an account with access to the [VACNet portal](https://www.counter-strike.net/vacnet/clips) to review clips. VacNet++ cannot issue invitations.
 
 - **Chrome and compatible browsers** · [Install from the Chrome Web Store](https://chromewebstore.google.com/detail/bkabmibbnklmofdijibjgeilemfmkpgh)
-- **Firefox 142+** · The [Firefox Add-ons](https://addons.mozilla.org/en-US/firefox/addon/vacnet/) version is not ready yet. In the meantime, you can temporarily install the extension from the ZIP.
+- **Firefox 142+** · [Install from Firefox Add-ons](https://addons.mozilla.org/en-US/firefox/addon/vacnet/)
 
-Your browser automatically updates extensions installed from a store. Version **5.1.1** may appear on GitHub before it reaches the stores.
+Your browser automatically updates extensions installed from a store. New versions may appear on GitHub before they reach the stores.
 
 ### Install from a ZIP in Chrome, Edge, Brave and other Chromium browsers
 
@@ -130,10 +130,12 @@ You’ll need to load the extension again each time you restart Firefox.
 
 ## Keyboard shortcuts
 
+Player shortcuts keep working after you click a verdict, the timeline or another button, even with a side panel open. They pause while you type or assign a shortcut. When you use <kbd>Tab</kbd> to focus a button, Space activates it.
+
 | Keys | Action |
 | --- | --- |
 | <kbd>Space</kbd> or <kbd>K</kbd> | Play or pause |
-| <kbd>←</kbd> / <kbd>→</kbd> | Step back or forward by 1/60 of a second |
+| <kbd>←</kbd> / <kbd>→</kbd> | Step back or forward by 1/60 of a second when paused, or 5 seconds during playback |
 | <kbd>J</kbd> / <kbd>L</kbd> | Skip back or forward 5 seconds |
 | <kbd>[</kbd> / <kbd>]</kbd> | Slow down or speed up |
 | <kbd>E</kbd> | Jump to the event marker if available |
@@ -151,7 +153,7 @@ To create a preset, enable **Presets** in the top toolbar and click **+** beside
 ## Good to know
 
 - **History.** Only the last attempt for each task is stored. An entry counts toward daily statistics, but it does not confirm that the server accepted the verdict.
-- **Backups.** **Download clip history** saves history alone. **Download backup** also includes settings, presets and plugins (excluding binary assets and private plugin data). Use **Upload backup** to restore a JSON file. Restoring a full backup replaces current data, disables instant submission for imported presets and strips sensitive permissions from imported plugins.
+- **Backups.** **Download clip history** saves history alone. **Download backup** also includes settings, presets and plugins (excluding binary assets and private plugin data). Use **Upload backup** to restore a JSON file. **Merge history** adds missing tasks from either file, keeps local verdicts on conflicts and retains the 1,000 most recent tasks. **Replace** overwrites only the history for a history file. For a full backup it replaces current data, disables instant submission for imported presets and strips sensitive permissions from imported plugins.
 - **Shared clips.** When the portal provides a clip link, click **Share** to copy it. The `/vacnet/view` page supports the player, themes and shortcuts. Verdict controls are disabled and viewing a shared clip leaves your history unchanged.
 - **Privacy.** VacNet++ uses the `storage` permission to keep settings, presets and history in your browser. Access to `replay-video.valve.net` lets it read WebM metadata including the clip date. Authentication parameters from video URLs are never stored.
 - **Update checks.** When you open the review page, VacNet++ checks GitHub for the latest release and caches the result for six hours.

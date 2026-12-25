@@ -171,6 +171,13 @@ test('installs six review tools and restores playback after temporary controls',
       await expect(panel.getByText('Running', { exact: true })).toHaveCount(index + 1);
     }
     await panel.getByRole('searchbox').fill('custom-hotkeys');
+    const capture = panel.getByRole('button', { name: 'D', exact: true });
+    await capture.click();
+    const clip = page.locator('video').first();
+    const muted = await clip.evaluate((v: HTMLVideoElement) => v.muted);
+    await page.keyboard.press('m');
+    await expect(panel.getByLabel('Forward 5 s')).toHaveValue('M');
+    await expect(clip).toHaveJSProperty('muted', muted);
     await panel.getByLabel('Forward 5 s').selectOption('V');
     // Duplicate hotkey must be rejected and revert the <select> visually.
     await panel.getByLabel('Forward 5 s').selectOption('P');
@@ -195,6 +202,14 @@ test('installs six review tools and restores playback after temporary controls',
     await expect(page.locator('.vacnet-reviewed-total').first()).toBeVisible();
     await footer.getByRole('button', { name: 'Clip history', exact: true }).click();
     await expect(panel.getByRole('searchbox').first()).toBeVisible();
+    await page.keyboard.down('Shift');
+    await expect(clip).toHaveJSProperty('playbackRate', 0.25);
+    await page.keyboard.up('Shift');
+    await expect(clip).toHaveJSProperty('playbackRate', 1);
+    await panel.getByRole('searchbox').first().click();
+    await page.keyboard.down('Shift');
+    await expect(clip).toHaveJSProperty('playbackRate', 1);
+    await page.keyboard.up('Shift');
     await panel.getByRole('button', { name: 'Close panel' }).click();
     await footer.getByRole('button', { name: 'Developer metrics', exact: true }).click();
     await expect(panel.getByRole('button', { name: /Copy/ }).first()).toBeVisible();
@@ -209,9 +224,8 @@ test('installs six review tools and restores playback after temporary controls',
     await video.evaluate((v: HTMLVideoElement) => {
       v.pause();
       v.currentTime = 0;
-      document.body.tabIndex = -1;
-      document.body.focus();
     });
+    await page.locator('vacnet-live-player').getByRole('slider', { name: 'Seek' }).press('Home');
     // Standalone Shift slows down; Shift with Alt (layout switch) does not.
     await page.keyboard.down('Alt');
     await page.keyboard.down('Shift');
@@ -1507,6 +1521,175 @@ test('timeline can scrub forward and backward with mouse', async () => {
   } finally {
     await context.close();
   }
+});
+
+test('player shortcuts survive clicks on verdicts, speed and side panels but leave text entry alone', async () => {
+  const context = await openNativeContext('en-US');
+  try {
+    await interceptNativeReview(context);
+    const page = context.pages()[0]!;
+    await page.goto('https://www.counter-strike.net/vacnet/clips');
+    const player = page.locator('vacnet-live-player');
+    const video = page.locator('video');
+    await expect(player.getByRole('slider', { name: 'Seek' })).toBeEnabled();
+    await unlockFixtureAnswers(page);
+    await page.locator('.verdictbuttons label:has(input[value=negative])').click();
+    await page.keyboard.press('BracketRight');
+    await expect(video).toHaveJSProperty('playbackRate', 2);
+    await page.keyboard.press('BracketLeft');
+    await expect(video).toHaveJSProperty('playbackRate', 1);
+    await page.keyboard.press('m');
+    await expect(video).toHaveJSProperty('muted', true);
+    await page.keyboard.press('z');
+    await expect(video).toHaveCSS('scale', '2');
+    await page.keyboard.press('z');
+    await expect(page.locator('input[value=negative]')).toBeChecked();
+    await player.getByRole('button', { name: /^Speed:/ }).click();
+    await expect(video).toHaveJSProperty('playbackRate', 2);
+    await page.keyboard.press('k');
+    await expect(video).toHaveJSProperty('paused', false);
+    await page.keyboard.press('k');
+    await expect(video).toHaveJSProperty('paused', true);
+    await page.keyboard.press('f');
+    await expect.poll(() => page.evaluate(() => !!document.fullscreenElement)).toBe(true);
+    await page.keyboard.press('f');
+    await expect.poll(() => page.evaluate(() => !!document.fullscreenElement)).toBe(false);
+
+    await page.locator('vacnet-live-tools').getByRole('button', { name: 'Clip history', exact: true }).click();
+    const panel = page.locator('vacnet-live-panel');
+    const search = panel.getByRole('searchbox');
+    await expect(search).toBeVisible();
+    await page.keyboard.press('m');
+    await expect(video).toHaveJSProperty('muted', false);
+    await page.keyboard.press('r');
+    await expect(video).toHaveJSProperty('paused', false);
+    await page.keyboard.press('k');
+    await expect(video).toHaveJSProperty('paused', true);
+    await search.click();
+    await page.keyboard.type('kjlmzref[');
+    await expect(search).toHaveValue('kjlmzref[');
+    await expect(video).toHaveJSProperty('paused', true);
+    await expect(video).toHaveJSProperty('muted', false);
+    await expect(video).toHaveJSProperty('playbackRate', 2);
+  } finally { await context.close(); }
+});
+
+test('Space controls playback after clicking a verdict or speed without reactivating either', async () => {
+  const context = await openNativeContext('en-US');
+  try {
+    await interceptNativeReview(context);
+    const page = context.pages()[0]!;
+    await page.goto('https://www.counter-strike.net/vacnet/clips');
+    const player = page.locator('vacnet-live-player');
+    const video = page.locator('video');
+    await expect(player.getByRole('slider', { name: 'Seek' })).toBeEnabled();
+    await unlockFixtureAnswers(page);
+    const answer = page.locator('input[name=cheating][value=positive]');
+    await page.locator('.verdictbuttons label:has(input[value=positive])').click();
+    await expect(answer).toBeChecked();
+    await page.keyboard.press('Space');
+    await expect(video).toHaveJSProperty('paused', false);
+    await page.keyboard.press('Space');
+    await expect(video).toHaveJSProperty('paused', true);
+    await expect(answer).toBeChecked();
+    await expect(page.locator('body')).not.toHaveAttribute('data-submitted');
+
+    const speed = player.getByRole('button', { name: /^Speed:/ });
+    await speed.click();
+    await expect(video).toHaveJSProperty('playbackRate', 2);
+    await page.keyboard.down('Space');
+    await page.keyboard.down('Space');
+    await page.keyboard.up('Space');
+    await expect(video).toHaveJSProperty('paused', false);
+    await page.keyboard.press('Space');
+    await expect(video).toHaveJSProperty('paused', true);
+    await expect(video).toHaveJSProperty('playbackRate', 2);
+    await expect(speed).toBeFocused();
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Shift+Tab');
+    await expect(speed).toBeFocused();
+    await page.keyboard.press('Space');
+    await expect(player.getByRole('menuitemradio', { checked: true })).toBeFocused();
+    await expect(video).toHaveJSProperty('paused', true);
+  } finally { await context.close(); }
+});
+
+test('Space pauses and resumes after seeking with the mouse without moving focus', async () => {
+  const context = await openNativeContext('en-US');
+  try {
+    await interceptNativeReview(context);
+    const page = context.pages()[0]!;
+    await page.goto('https://www.counter-strike.net/vacnet/clips');
+    const player = page.locator('vacnet-live-player');
+    const video = page.locator('video');
+    const seek = player.getByRole('slider', { name: 'Seek' });
+    await expect(seek).toBeEnabled();
+    await player.getByRole('button', { name: 'Play', exact: true }).click();
+    await expect(video).toHaveJSProperty('paused', false);
+    await seek.click();
+    await expect(seek).toBeFocused();
+    await page.keyboard.press('Space');
+    await expect(video).toHaveJSProperty('paused', true, { timeout: 1500 });
+    await expect(seek).toBeFocused();
+    await page.keyboard.press('Space');
+    await expect(video).toHaveJSProperty('paused', false);
+    await page.locator('vacnet-live-tools').getByRole('button', { name: 'Clip history', exact: true }).click();
+    // Moving to the panel hides the playing video's controls until the pointer returns.
+    await video.hover();
+    await seek.click();
+    await expect(seek).toBeFocused();
+    await expect(video).toHaveJSProperty('paused', false);
+    await page.keyboard.press('Space');
+    await expect(video).toHaveJSProperty('paused', true, { timeout: 1500 });
+    const search = page.locator('vacnet-live-panel').getByRole('searchbox');
+    await search.fill('123');
+    await search.press('Space');
+    await expect(search).toHaveValue('123 ');
+    await expect(video).toHaveJSProperty('paused', true);
+  } finally { await context.close(); }
+});
+
+test('horizontal arrows seek by playback state after clicking player, verdict and panel controls', async () => {
+  const context = await openNativeContext('en-US');
+  try {
+    await interceptNativeReview(context);
+    const page = context.pages()[0]!;
+    await page.goto('https://www.counter-strike.net/vacnet/clips');
+    const player = page.locator('vacnet-live-player');
+    const video = page.locator('video');
+    const time = () => video.evaluate((clip: HTMLVideoElement) => clip.currentTime);
+    const seek = player.getByRole('slider', { name: 'Seek' });
+    await expect(seek).toBeEnabled();
+    await player.getByRole('button', { name: 'Play', exact: true }).click();
+    await expect(video).toHaveJSProperty('paused', false);
+    await page.keyboard.press('ArrowRight');
+    await expect.poll(time).toBeGreaterThanOrEqual(5);
+    await page.keyboard.press('ArrowLeft');
+    await expect.poll(time).toBeLessThan(2);
+    await player.getByRole('button', { name: 'Pause', exact: true }).click();
+    await expect(video).toHaveJSProperty('paused', true);
+    const pausedAt = await time();
+    await page.keyboard.press('ArrowRight');
+    await expect.poll(time).toBeCloseTo(pausedAt + 1 / 60, 4);
+    await seek.press('ArrowLeft');
+    await expect.poll(time).toBeCloseTo(pausedAt, 4);
+    await unlockFixtureAnswers(page);
+    const answer = page.locator('input[name=cheating][value=positive]');
+    await answer.press('Space');
+    await page.keyboard.press('ArrowRight');
+    await expect.poll(time).toBeCloseTo(pausedAt + 1 / 60, 4);
+    await expect(answer).toBeChecked();
+    await page.locator('vacnet-live-tools').getByRole('button', { name: 'Clip history', exact: true }).click();
+    const search = page.locator('vacnet-live-panel').getByRole('searchbox');
+    await expect(search).toBeVisible();
+    await page.keyboard.press('ArrowLeft');
+    await expect.poll(time).toBeCloseTo(pausedAt, 4);
+    await search.fill('123');
+    await search.press('ArrowLeft');
+    await expect(search).toHaveJSProperty('selectionStart', 2);
+    expect(await time()).toBeCloseTo(pausedAt, 4);
+    await expect(video).toHaveJSProperty('paused', true);
+  } finally { await context.close(); }
 });
 
 test('manual seeks stay outside the portal loop in both directions', async () => {

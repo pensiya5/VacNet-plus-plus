@@ -94,6 +94,7 @@ export function createBackgroundRouter({
         case 'delete-preset': return live.deletePreset(request.expected);
         case 'update-settings': return live.updateSettings(request.patch);
         case 'import-backup': return live.importBackup(request.text);
+        case 'merge-history': return live.mergeHistory(request.text);
         case 'clear-history': return live.clearHistory();
       }
     };

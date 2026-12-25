@@ -32,6 +32,25 @@ it('restores only the journal and preserves the independent v4 repeat count', as
   expect(JSON.parse(exportHistory(saved.value.history, saved.value.historyRepeats))).toEqual(file(entry));
 });
 
+it('merges v4 and full backups without replacing preferences, presets or counting repeats twice', async () => {
+  const state = defaultStorageState();
+  state.settings.presetsEnabled = true;
+  state.presets.push({ slot: 1, name: 'Local', format: 'modern', instantSubmit: false,
+    answers: [{ groupId: 'verdict', verdictId: 'positive' }] });
+  const memory = createMemoryStorage(state);
+  const service = createReviewService(memory.repository);
+  expect((await service.mergeHistory('{')).ok).toBe(false);
+  expect(memory.getWrites()).toBe(0);
+  const v4 = JSON.stringify(file({ ...entry, deduplication: 'exact-duplicate' }));
+  const first = await service.mergeHistory(v4);
+  if (!first.ok) throw Error(first.error);
+  expect(first.value.history).toHaveLength(1);
+  const full = { ...defaultStorageState(), history: first.value.history, plugins: [] };
+  await service.mergeHistory(JSON.stringify(full));
+  await service.mergeHistory(v4);
+  expect(memory.getValue()).toEqual({ ...state, history: first.value.history, historyRepeats: 3 });
+});
+
 it('maps legacy groups and rejects inconsistent clip keys and invalid answers', () => {
   const legacy = { ...entry, reviewType: 'legacy', cheating: undefined, aimassist: 'negative', autobhop: 'positive', verdictTick: null };
   const result = parseImport(JSON.stringify(file(legacy)));

@@ -188,7 +188,8 @@ function HotkeySettingField({
         {LETTERS.map((letter) => <option key={letter} value={letter}>{letter}</option>)}
       </select>
       <button type="button" className={styles.quiet + ' ' + live.outlineButton + ' ' + live.pluginItemButton}
-        aria-pressed={capturing} onClick={() => setCapturing((prev) => !prev)}>
+        aria-pressed={capturing} data-capturing-hotkey={capturing ? '' : undefined}
+        onBlur={() => setCapturing(false)} onClick={() => setCapturing((prev) => !prev)}>
         {capturing ? ui.pressKey : value}
       </button>
     </div>

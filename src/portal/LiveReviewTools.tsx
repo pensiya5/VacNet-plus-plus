@@ -70,7 +70,7 @@ export function LiveReviewTools({
   repeatCard,
   runPlayerCommand,
   getPlayerUiState,
-  onPanelChange,
+  onModalChange,
   welcome,
   liveState,
   toolbarHost,
@@ -87,7 +87,7 @@ export function LiveReviewTools({
   repeatCard?: HTMLElement;
   runPlayerCommand?: (command: PluginPlayerCommand) => boolean;
   getPlayerUiState?: () => { zoom: 1 | 2; fullscreen: boolean };
-  onPanelChange: (open: boolean) => void;
+  onModalChange: (open: boolean) => void;
   welcome: ReviewWelcomeControls;
   liveState: LiveState;
   toolbarHost: HTMLElement;
@@ -102,8 +102,8 @@ export function LiveReviewTools({
   const [presetModal, setPresetModal] = useState<PresetModalState>();
   const { toasts, push: pushToast, dismiss: dismissToast } = useToasts(view.notifications);
   const [streaming, setStreaming] = useState(false);
-  const blockedRef = useRef(false);
-  blockedRef.current = Boolean(panel || presetModal || popover || welcome.isOpen());
+  const blockedRef = useRef({ modal: false, panel: false });
+  blockedRef.current = { modal: Boolean(presetModal || welcome.isOpen()), panel: Boolean(panel || popover) };
   const [panelMotion, setPanelMotion] = useState(false);
   const [pendingPresetSetting, setPendingPresetSetting] = useState<boolean>();
   const [notice, setNotice] = useState<'locked' | 'ready'>();
@@ -192,7 +192,7 @@ export function LiveReviewTools({
     const host = createPluginHost({
       getLocale: () => localeRef.current.locale,
       review,
-      blocked: () => blockedRef.current,
+      blocked: (tool) => blockedRef.current.modal || (tool !== 'hold-slow-motion' && blockedRef.current.panel),
       onStream: value => { if (active) setStreaming(value); },
       getDuplicate: () => localeRef.current.duplicate,
       getGoalPlacement: () => localeRef.current.goalPlacement,
@@ -638,9 +638,9 @@ export function LiveReviewTools({
     const open = panel !== undefined;
     review.layout.toggleAttribute('data-vacnet-tools-open', open);
     review.layout.toggleAttribute('data-vacnet-presets-on', presetsEnabled);
-    onPanelChange(open || presetModal !== undefined);
+    onModalChange(presetModal !== undefined);
     if (!presetsEnabled) presetRequest.current++;
-  }, [panel, presetsEnabled, presetModal, onPanelChange, review]);
+  }, [panel, presetsEnabled, presetModal, onModalChange, review]);
 
   useLayoutEffect(() => {
     review.verdictColumn.toggleAttribute('data-vacnet-repeat-card', showRepeatCard);
@@ -665,8 +665,8 @@ export function LiveReviewTools({
   useLayoutEffect(() => () => {
     review.layout.removeAttribute('data-vacnet-tools-open');
     review.layout.removeAttribute('data-vacnet-presets-on');
-    onPanelChange(false);
-  }, [review, onPanelChange]);
+    onModalChange(false);
+  }, [review, onModalChange]);
 
   useEffect(() => {
     if (panel !== 'statistics') return;

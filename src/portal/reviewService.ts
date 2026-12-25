@@ -1,4 +1,4 @@
-import { computeClipDeduplication, limitHistory, type HistoryRecord } from '../domain/history';
+import { computeClipDeduplication, limitHistory, mergeHistory, type HistoryRecord } from '../domain/history';
 import type { TaskFormat } from '../domain/task';
 import { failure, success, type Result } from '../domain/result';
 import { sameVerdictPreset, type VerdictAnswer, type VerdictPreset } from '../domain/verdict';
@@ -103,6 +103,18 @@ export function createReviewService(repository: StorageRepository) {
     loadState,
     savePreset,
     importBackup,
+    mergeHistory: async (text: string): Promise<Result<StorageState, StorageError>> => {
+      const parsed = parseImport(text);
+      if (!parsed.ok) return failure('invalid-import');
+      return updateState(state => {
+        const history = mergeHistory(state.history, parsed.value.history);
+        // Lifetime totals may overlap. Never add them together on repeated imports.
+        const historyRepeats = state.historyRepeats === undefined && parsed.value.historyRepeats === undefined
+          ? undefined
+          : Math.max(state.historyRepeats ?? 0, parsed.value.historyRepeats ?? 0, history.filter(r => r.isRepeat).length);
+        return { ...state, history, historyRepeats };
+      });
+    },
     recordObservedReview: (observed: LiveObservation) => updateState((state) => {
       const recordId = `native:${observed.taskId}`;
       // A retry can correct a previous answer. Keep one observation per task.

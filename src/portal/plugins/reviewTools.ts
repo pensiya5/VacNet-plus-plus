@@ -1,7 +1,7 @@
 import { DEFAULT_GOAL, isGoal } from '../../domain/dailyGoal';
 import type { LiveMediaAction } from '../../player/playerState';
 import { isCurrentNativeReview, siteDialogIsOpen, type NativeReview, type PluginPlayerCommand } from '../nativeReview';
-import { shortcutTarget } from '../shortcuts';
+import { playerShortcutTarget, shortcutTarget } from '../shortcuts';
 import { backgroundStyle, watchAsset } from './toolAssets';
 import type { ToolId } from './pluginPermissions';
 import type { PluginSettingValue } from './pluginTypes';
@@ -135,7 +135,8 @@ export function startTool(id: ToolId, options: ToolOptions) {
           restore();
           return;
         }
-        if (event.repeat || event.ctrlKey || event.altKey || event.metaKey || !active() || !shortcutTarget(event) || held) return;
+        if (event.repeat || event.defaultPrevented || event.isComposing || event.ctrlKey || event.altKey || event.metaKey
+          || !active() || !playerShortcutTarget(event) || held) return;
         held = options.temporarySpeed(number('rate', 0.25, 0.1, 0.9));
       }, { signal, capture: true });
       window.addEventListener('keyup', event => { if (event.key === 'Shift') restore(); }, { signal, capture: true });

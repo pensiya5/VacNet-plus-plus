@@ -1125,7 +1125,10 @@ label.headerActionButton { position: relative; overflow: hidden; }
 }
 .confirmBox h4 { margin: 0; font-size: 14px; font-weight: 600; }
 .confirmBox p { margin: 0; color: var(--vacnet-muted); font-size: 13px; }
-.confirmActions { display: flex; justify-content: end; gap: 8px; }
+.confirmActions { display: flex; flex-wrap: wrap; justify-content: end; gap: 8px; }
+.importChoice { border-color: var(--vacnet-border); }
+.importChoice .mergeButton { min-height: 44px; font-size: 15px; font-weight: 750; }
+.importChoice .confirmActions { justify-content: space-between; }
 .panelBody .fullHistory { max-height: none; overflow: visible; }
 
 /* Plugins */
@@ -2518,6 +2521,7 @@ button[aria-expanded="true"] .disclosureChevron { transform: rotate(180deg); }
   .welcomeHeader, .welcomeBody, .welcomeFooter { padding-inline: 16px; }
   .welcomeStartBtn { width: 100%; }
   .toastRegion { right: 12px; left: 12px; bottom: 16px; width: auto; }
+  .themeBarRoot .toastRegion { top: 12px; bottom: auto; }
 }
 
 @media (min-width: 2400px) {

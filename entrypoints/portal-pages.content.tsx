@@ -117,7 +117,7 @@ export default defineContentScript({
       if (snapshot?.loaded) {
         const isNative = snapshot.appearance.theme === 'native';
         contents.toggleAttribute('data-vacnet-portal-page', !isNative);
-        header.toggleAttribute('data-vacnet-portal-header', !isNative);
+        header.toggleAttribute('data-vacnet-portal-header', !isNative || !!header.querySelector('.right a[href*="/oauth/logout"]'));
         contents.setAttribute('data-vacnet-portal-theme', snapshot.appearance.theme);
         contents.toggleAttribute('data-vacnet-portal-light', snapshot.appearance.light);
       }

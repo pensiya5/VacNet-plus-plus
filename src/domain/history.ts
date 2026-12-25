@@ -106,6 +106,26 @@ export function isMatchUrl(value: unknown): value is string {
 
 export const MAX_HISTORY_RECORDS = 1_000;
 
+export function mergeHistory(local: readonly HistoryRecord[], incoming: readonly HistoryRecord[]): HistoryRecord[] {
+  const records = new Set<string>();
+  const tasks = new Set<string>();
+  function remember(record: HistoryRecord) {
+    records.add(record.recordId);
+    if (record.taskId) tasks.add(record.taskId);
+    if (record.publishedTaskId) tasks.add(record.publishedTaskId);
+  }
+  local.forEach(remember);
+  const additions: HistoryRecord[] = [];
+  // Both import formats are chronological. Prefer the last attempt within the file.
+  for (const record of [...incoming].reverse()) {
+    if (records.has(record.recordId) || (record.taskId && tasks.has(record.taskId))
+      || (record.publishedTaskId && tasks.has(record.publishedTaskId))) continue;
+    remember(record);
+    additions.push(record);
+  }
+  return limitHistory([...additions.reverse(), ...local]);
+}
+
 export function limitHistory(records: HistoryRecord[]): HistoryRecord[] {
   if (records.length <= 1) return [...records];
   const parsed = records.map((record) => ({ record, timestamp: Date.parse(record.completedAt) }));

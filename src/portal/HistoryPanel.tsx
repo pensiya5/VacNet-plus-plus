@@ -1,4 +1,4 @@
-import { useState } from 'preact/hooks';
+import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { createPortal } from 'preact/compat';
 import { browser } from 'wxt/browser';
 import { isMatchUrl, selectHistory, type HistoryFilters, type HistoryRecord } from '../domain/history';
@@ -100,6 +100,14 @@ export function HistoryPanel({
   const [busy, setBusy] = useState(false);
 
   const [historyOnly, setHistoryOnly] = useState(false);
+  const [replacing, setReplacing] = useState(false);
+  const importBox = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    if (!pendingImportText || busy) return;
+    importBox.current?.querySelector('button')?.focus({ preventScroll: true });
+    importBox.current?.scrollIntoView({ block: 'nearest' });
+  }, [pendingImportText, replacing, busy]);
 
   async function readPluginsForBackup(): Promise<BackupPluginEntry[] | undefined> {
     try {
@@ -158,6 +166,7 @@ export function HistoryPanel({
         return;
       }
       setHistoryOnly(!!parsed.value.historyOnly);
+      setReplacing(!state);
       setPendingImportText(text);
     } catch {
       setInvalidSize(true);
@@ -166,11 +175,10 @@ export function HistoryPanel({
     }
   }
 
-  async function confirmImport() {
+  async function confirmImport(type: 'merge-history' | 'import-backup') {
     if (!pendingImportText || busy) return;
     setBusy(true);
-    await onMutate({ type: 'import-backup', text: pendingImportText });
-    setPendingImportText(undefined);
+    if (await onMutate({ type, text: pendingImportText })) setPendingImportText(undefined);
     setBusy(false);
   }
 
@@ -189,14 +197,20 @@ export function HistoryPanel({
     }} />;
   const importError = invalidSize && <p className={styles.error} role="alert">{t.invalidBackup}</p>;
   const importConfirmBox = pendingImportText !== undefined && (
-    <div className={live.confirmBox} role="alertdialog" aria-label={copy.import}>
+    <div ref={importBox} className={live.confirmBox + (replacing ? '' : ' ' + live.importChoice)}
+      role="alertdialog" aria-label={copy.import} aria-describedby="import-description">
       <h4>{copy.import}</h4>
-      <p>{historyOnly ? copy.historyConfirm : t.importConfirm}</p>
+      <p id="import-description">{replacing ? (historyOnly ? copy.historyConfirm : t.importConfirm) : copy.mergeHint}</p>
+      {!replacing && <button type="button" className={styles.primary + ' ' + live.mergeButton} disabled={busy}
+        onClick={() => void confirmImport('merge-history')}>{copy.mergeHistory}</button>}
       <div className={live.confirmActions}>
         <button type="button" className={styles.quiet + ' ' + live.outlineButton} disabled={busy}
-          onClick={() => setPendingImportText(undefined)}>{t.cancel}</button>
-        <button type="button" className={styles.primary + ' ' + live.pluginActionPrimary} disabled={busy}
-          onClick={() => void confirmImport()}>{copy.import}</button>
+          onClick={() => replacing && state ? setReplacing(false) : setPendingImportText(undefined)}>{t.cancel}</button>
+        {replacing
+          ? <button type="button" className={live.dangerButton} disabled={busy}
+            onClick={() => void confirmImport('import-backup')}>{copy.replaceBackup}</button>
+          : <button type="button" className={styles.quiet} disabled={busy}
+            onClick={() => setReplacing(true)}>{copy.replaceBackup}…</button>}
       </div>
     </div>
   );

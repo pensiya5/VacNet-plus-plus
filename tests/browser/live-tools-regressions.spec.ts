@@ -259,6 +259,42 @@ test('daily goal adds placement to an existing Russian installation without rese
   } finally { await context.close(); }
 });
 
+test('offers merge first for clip history and asks again before replacing it', async () => {
+  const context = await openReviewFixture();
+  try {
+    const page = context.pages()[0]!;
+    await page.locator('vacnet-live-tools').getByRole('button', { name: 'Clip history', exact: true }).click();
+    const panel = page.locator('vacnet-live-panel');
+    const dialog = panel.getByRole('alertdialog');
+    const merge = dialog.getByRole('button', { name: 'Merge history' });
+    const upload = (taskId: string) => panel.getByLabel('Upload backup', { exact: true }).setInputFiles({
+      name: 'history.json', mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify({ version: 4, stats: { repeats: 0 }, entries: {
+        row: { taskId, videoId: 'abc', clipKey: 'video:abc|start:0|end:8000', range: { start: 0, end: 8 },
+          identityVersion: 2, timestamp: 1700000000000, reviewType: 'cheating', cheating: 'negative', badClip: false },
+      } })),
+    });
+    await upload('123');
+    await expect(merge).toBeFocused();
+    await expect(merge).toHaveCSS('font-weight', '750');
+    await merge.click();
+    await expect(panel.getByRole('listitem')).toContainText('123');
+    await upload('456');
+    await merge.click();
+    await expect(panel.getByRole('listitem')).toHaveCount(2);
+    await upload('456');
+    await dialog.getByRole('button', { name: 'Replace…' }).click();
+    await expect(dialog).toContainText('Replace only clip history?');
+    await expect(panel.getByRole('listitem')).toHaveCount(2);
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(merge).toBeFocused();
+    await dialog.getByRole('button', { name: 'Replace…' }).click();
+    await dialog.getByRole('button', { name: 'Replace', exact: true }).click();
+    await expect(panel.getByRole('listitem')).toHaveCount(1);
+    await expect(panel.getByRole('listitem')).toContainText('456');
+  } finally { await context.close(); }
+});
+
 test('restoring presets requires manual confirmation and retries replace the local attempt', async () => {
   const context = await openReviewFixture();
   try {
@@ -278,8 +314,9 @@ test('restoring presets requires manual confirmation and retries replace the loc
       name: 'fixture.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(backup)),
     });
     const dialog = panel.getByRole('alertdialog');
+    await dialog.getByRole('button', { name: 'Replace…' }).click();
     await expect(dialog).toContainText('Imported presets will require confirmation');
-    await dialog.getByRole('button', { name: 'Upload backup' }).click();
+    await dialog.getByRole('button', { name: 'Replace', exact: true }).click();
     await expect(dialog).toHaveCount(0);
     await page.keyboard.press('Escape');
     const tile = page.getByRole('button', { name: 'Restored', exact: true });
@@ -526,7 +563,7 @@ test('finds a saved review by the published ID and restores a backup after a sch
     });
     const importDialog = panel.getByRole('alertdialog', { name: 'Upload backup' });
     await expect(importDialog).toBeVisible();
-    await importDialog.getByRole('button', { name: 'Upload backup' }).click();
+    await importDialog.getByRole('button', { name: 'Replace', exact: true }).click();
     await expect(panel.getByRole('listitem')).toContainText('12345');
     await expect(panel.getByRole('alert')).toHaveCount(0);
   } finally {
@@ -1049,6 +1086,7 @@ test('extracts clip date from cross-origin replay-video.valve.net WebM metadata 
     await expect(timelineMarker).toHaveCSS('background-color', 'rgb(239, 68, 68)');
     await expect(page.locator('vacnet-live-trigger [data-active="true"]')).toHaveCount(0);
 
+    await page.locator('vacnet-live-player').getByRole('slider', { name: 'Seek' }).click();
     await page.keyboard.press('e');
     await expect.poll(() => page.locator('video').evaluate((v: HTMLVideoElement) => v.currentTime)).toBeCloseTo(4.32, 1);
     const activeTrigger = page.locator('vacnet-live-trigger [data-active="true"]');

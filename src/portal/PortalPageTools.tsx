@@ -50,15 +50,6 @@ export function PortalPageTools({
   useLayoutEffect(() => {
     if (!themeLoaded) return;
     toolbarHost.toggleAttribute('data-vacnet-toolbar-active', hasAccount);
-    if (theme.isNative) {
-      header.after(toolbarHost);
-      toolbarHost.setAttribute('data-vacnet-toolbar-original', '');
-      return () => {
-        toolbarHost.removeAttribute('data-vacnet-toolbar-original');
-        toolbarHost.removeAttribute('data-vacnet-toolbar-active');
-      };
-    }
-    if (toolbarHost.parentElement !== header) header.append(toolbarHost);
     if (!hasAccount || !navRef.current) {
       header.removeAttribute('data-vacnet-toolbar-centered');
       return () => {
@@ -89,10 +80,10 @@ export function PortalPageTools({
   useLayoutEffect(() => {
     if (!themeLoaded) return;
     contents.toggleAttribute('data-vacnet-portal-page', !theme.isNative);
-    header.toggleAttribute('data-vacnet-portal-header', !theme.isNative);
+    header.toggleAttribute('data-vacnet-portal-header', !theme.isNative || hasAccount);
     contents.setAttribute('data-vacnet-portal-theme', view.theme);
     contents.toggleAttribute('data-vacnet-portal-light', theme.light);
-  }, [header, contents, themeLoaded, theme.isNative, view.theme, theme.light]);
+  }, [header, contents, hasAccount, themeLoaded, theme.isNative, view.theme, theme.light]);
 
   useLayoutEffect(() => () => {
     contents.removeAttribute('data-vacnet-portal-light');

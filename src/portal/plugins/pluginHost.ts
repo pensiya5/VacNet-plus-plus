@@ -14,7 +14,7 @@ import { exportPackage, isStoredPluginDraft, PLUGIN_DRAFT_PREFIX, PLUGIN_SETTING
 import { parseBuiltinToolScript } from './storePackages';
 import { startTool } from './reviewTools';
 import { temporarySpeed } from './temporarySpeed';
-import { toolIds } from './pluginPermissions';
+import { toolIds, type ToolId } from './pluginPermissions';
 import { createPluginPlayer, type PlayerExtras } from './pluginPlayer';
 import { allowedEvent, type Permission } from './pluginPermissions';
 import { PLUGIN_DRAFT_CHANNEL } from './pluginDrafts';
@@ -43,7 +43,7 @@ export interface PluginRuntimeSnapshot {
 interface HostBridge {
   getLocale: () => Locale;
   review: NativeReview;
-  blocked: () => boolean;
+  blocked: (tool: ToolId) => boolean;
   onStream: (value: boolean) => void;
   getDuplicate: () => string;
   getGoalPlacement: () => PluginSettingField;
@@ -548,7 +548,7 @@ export function createPluginHost(bridge: HostBridge) {
     instance.tool = startTool(id, {
       review: bridge.review, command: bridge.runPlayerCommand,
       temporarySpeed: rate => setTemporarySpeed(id, rate),
-      settings: () => settingValues[id] ?? {}, blocked: bridge.blocked, stream: bridge.onStream,
+      settings: () => settingValues[id] ?? {}, blocked: () => bridge.blocked(id), stream: bridge.onStream,
       hotkeys: map => { hotkeys = map; publish(); },
     });
   }

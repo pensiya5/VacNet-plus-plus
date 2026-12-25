@@ -58,7 +58,7 @@ export default defineContentScript({
         },
       });
 
-      let panelOpen = false;
+      let presetModalOpen = false;
       let runPlayerCommand: ((command: PluginPlayerCommand) => boolean) | undefined;
       let getUiState: (() => { zoom: 1 | 2; fullscreen: boolean }) | undefined;
       const [snapshot, controls, trigger, toolbar, footer, presets, right, verdictGlass, overlay, reviewCards, repeatCard] = await Promise.all([
@@ -145,7 +145,7 @@ export default defineContentScript({
       }
 
       const pluginExtras = signal<PlayerExtras>();
-      const onPanelChange = (open: boolean) => { panelOpen = open; };
+      const onModalChange = (open: boolean) => { presetModalOpen = open; };
       const onBindCommand = (runner: typeof runPlayerCommand) => { runPlayerCommand = runner; };
       const onBindUiState = (getter: typeof getUiState) => { getUiState = getter; };
       const runCommand = (command: PluginPlayerCommand) => runPlayerCommand?.(command) ?? false;
@@ -168,13 +168,13 @@ export default defineContentScript({
       render(<LiveReviewAppearance initialSnapshot={snapshot} renderReview={(liveState, welcome) => <>
         {createPortal(<LiveMediaTools pluginExtras={pluginExtras} review={review} liveState={liveState}
           triggerOverlay={trigger.uiContainer}
-          panelOpen={() => panelOpen || welcome.isOpen()} onBindCommand={onBindCommand} onBindUiState={onBindUiState} />, controls.uiContainer)}
+          modalOpen={() => welcome.isOpen() || presetModalOpen} onBindCommand={onBindCommand} onBindUiState={onBindUiState} />, controls.uiContainer)}
         {createPortal(<LiveReviewTools pluginExtras={pluginExtras} review={review} liveState={liveState} watchSession={watchSession}
           toolbar={toolbar.uiContainer} toolbarHost={toolbar.shadowHost} footer={footer.uiContainer}
           overlay={reviewOverlayRoot} verdictGlass={verdictGlass.uiContainer} presetColumn={presets.uiContainer}
           reviewCards={reviewCards.uiContainer}
           repeatCard={repeatCard.uiContainer} runPlayerCommand={runCommand} getPlayerUiState={getPlayerUiState}
-          onPanelChange={onPanelChange} welcome={welcome} />, right.uiContainer)}
+          onModalChange={onModalChange} welcome={welcome} />, right.uiContainer)}
       </>} />, appearanceRoot);
       boot.finish();
     }

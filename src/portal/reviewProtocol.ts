@@ -12,7 +12,7 @@ export type ReviewCommand =
   | { type: 'save-preset'; preset: VerdictPreset; expected?: VerdictPreset }
   | { type: 'delete-preset'; expected: VerdictPreset }
   | { type: 'update-settings'; patch: Partial<EditableSettings> }
-  | { type: 'import-backup'; text: string }
+  | { type: 'import-backup' | 'merge-history'; text: string }
   | { type: 'clear-history' };
 
 export type LiveCommand = ReviewCommand | { type: 'record-observed'; observation: LiveObservation };
@@ -57,6 +57,7 @@ function parseCommand(input: Record<string, unknown>): ReviewCommand | null {
       }
       return { type: input.type, patch };
     }
+    case 'merge-history':
     case 'import-backup':
       return typeof input.text === 'string' && input.text.length <= MAX_IMPORT_BYTES
         ? { type: input.type, text: input.text } : null;

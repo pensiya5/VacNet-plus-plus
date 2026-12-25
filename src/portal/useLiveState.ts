@@ -73,7 +73,7 @@ export function useLiveState(initial?: InitialLiveSnapshot) {
         setStorageError(false);
         setBackupError(false);
         if (revision === storageRevision.current) setState(result.value);
-      } else if (command.type === 'import-backup' && result.error === 'invalid-import') {
+      } else if ((command.type === 'import-backup' || command.type === 'merge-history') && result.error === 'invalid-import') {
         setBackupError(true);
       } else if (result.error !== 'invalid-preset') {
         setStorageError(true);

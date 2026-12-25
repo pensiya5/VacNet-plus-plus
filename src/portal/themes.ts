@@ -34,8 +34,8 @@ export const THEME_CATALOG: readonly ThemeDefinition[] = [
     id: 'native',
     isGlass: false,
     dark: {
-      bg: '#202126', surface: '#292b31', inset: '#24262a', border: '#41434a',
-      accent: '#aeb8c6', onAccent: '#17181a', btnBg: '#3a3d45', btnText: '#f0f0f0',
+      bg: '#17191e', surface: '#23282e', inset: '#191d21', border: '#3a424a',
+      accent: '#83d8f4', onAccent: '#151a22', btnBg: '#afe174', btnText: '#17220d',
     },
     light: {
       bg: '#edf2f5', surface: '#ffffff', inset: '#f3f6f8', border: '#c7d2da',
